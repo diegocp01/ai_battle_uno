@@ -2,7 +2,7 @@
 
 AI battle arena where OpenAI's GPT models face off against Anthropic's Claude models in UNO!
 
-![UNO Demo](static/img/image.png?v=2)
+![UNO Demo](static/img/imegn.png)
 
 ## Features
 
