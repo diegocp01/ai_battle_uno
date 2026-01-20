@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UNO: GPT vs Claude</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+
+<body>
+    <!-- Decorative background elements -->
+    <div class="bg-orb bg-orb-1"></div>
+    <div class="bg-orb bg-orb-2"></div>
+    <div class="bg-orb bg-orb-3"></div>
+
+    <!-- Modal for selecting models -->
+    <div id="modal-overlay" class="modal-overlay">
+        <div class="modal">
+            <div class="modal-glow"></div>
+            <div class="modal-icon">🎴</div>
+            <h2>UNO Battle</h2>
+            <p>GPT vs Claude</p>
+
+            <label for="gpt-model">GPT Model</label>
+            <select id="gpt-model">
+                <option value="gpt-5-mini">GPT 5 Mini</option>
+                <option value="gpt-5.1-low">GPT 5.1 Low</option>
+                <option value="gpt-5.1" selected>GPT 5.1 Medium</option>
+                <option value="gpt-5.2">GPT 5.2 Medium</option>
+                <option value="gpt-5.2-high">GPT 5.2 High</option>
+            </select>
+
+            <label for="claude-model">Claude Model</label>
+            <select id="claude-model">
+                <option value="claude-haiku-4.5-standard">Claude Haiku 4.5</option>
+                <option value="claude-haiku-4.5" selected>Claude Haiku 4.5 Thinking</option>
+                <option value="claude-sonnet-4.5-standard">Claude Sonnet 4.5</option>
+                <option value="claude-sonnet-4.5">Claude Sonnet 4.5 Thinking</option>
+                <option value="claude-opus-4.5">Claude Opus 4.5 Thinking</option>
+            </select>
+
+            <button id="btn-run" class="btn-run">🎮 Start Battle</button>
+        </div>
+    </div>
+
+    <!-- Main game area -->
+    <div id="game-container" class="game-container hidden">
+        <div class="game-header">
+            <h1>Turn <span id="turn-number">1</span></h1>
+            <div id="phase-indicator" class="phase-indicator">Ready</div>
+        </div>
+
+        <div class="game-area">
+            <!-- GPT Panel (Left) -->
+            <div class="model-panel gpt-panel">
+                <div class="model-header">
+                    <img src="/static/img/openai.webp" alt="OpenAI" class="model-icon">
+                    <div class="model-info">
+                        <h2 id="gpt-model-name">GPT 5.1 Medium</h2>
+                        <span class="player-label">Player 1</span>
+                    </div>
+                </div>
+                <div id="gpt-thinking" class="thinking-bubble hidden">
+                    <span class="dot"></span>
+                    <span class="dot"></span>
+                    <span class="dot"></span>
+                    <span>Thinking...</span>
+                    <span id="gpt-timer" class="timer">0.0s</span>
+                </div>
+
+                <!-- GPT Hand Display -->
+                <div class="hand-section">
+                    <h3>🃏 Hand (<span id="gpt-cards">7</span> cards)</h3>
+                    <div id="gpt-hand" class="hand-display"></div>
+                </div>
+
+                <div class="timing-info">
+                    <div class="time-stat">
+                        <span class="time-label">Last move:</span>
+                        <span id="gpt-last-time" class="time-value">0.0s</span>
+                    </div>
+                    <div class="time-stat">
+                        <span class="time-label">Total time:</span>
+                        <span id="gpt-total-time" class="time-value">0.0s</span>
+                    </div>
+                </div>
+                <div class="reasoning-box">
+                    <h3>💭 Reasoning</h3>
+                    <div id="gpt-reasoning" class="reasoning-text">Waiting for turn...</div>
+                </div>
+            </div>
+
+            <!-- UNO Arena (Center) -->
+            <div class="arena-container">
+                <div class="uno-arena">
+                    <div class="deck-display">
+                        <div class="deck-stack">
+                            <div class="deck-card-back"></div>
+                            <div class="deck-card-back"></div>
+                            <div class="deck-card-back deck-top"></div>
+                        </div>
+                        <div class="deck-label">Deck (<span id="deck-remaining">26</span>)</div>
+                    </div>
+
+                    <div class="discard-display">
+                        <div id="top-card" class="uno-card card-red">
+                            <div class="card-corner top-left">0</div>
+                            <div class="card-center">0</div>
+                            <div class="card-corner bottom-right">0</div>
+                            <div class="card-oval"></div>
+                        </div>
+                        <div class="discard-label">Discard Pile</div>
+                    </div>
+
+                    <div class="turn-display">
+                        <div id="current-player-indicator" class="current-player">GPT's Turn</div>
+                    </div>
+                </div>
+
+                <div id="result-display" class="result-display">Get ready to play!</div>
+                <div id="game-status" class="game-status">Starting game...</div>
+            </div>
+
+            <!-- Claude Panel (Right) -->
+            <div class="model-panel claude-panel">
+                <div class="model-header">
+                    <img src="/static/img/anthropic.jpeg" alt="Anthropic" class="model-icon">
+                    <div class="model-info">
+                        <h2 id="claude-model-name">Claude Haiku 4.5 Thinking</h2>
+                        <span class="player-label">Player 2</span>
+                    </div>
+                </div>
+                <div id="claude-thinking" class="thinking-bubble hidden">
+                    <span class="dot"></span>
+                    <span class="dot"></span>
+                    <span class="dot"></span>
+                    <span>Thinking...</span>
+                    <span id="claude-timer" class="timer">0.0s</span>
+                </div>
+
+                <!-- Claude Hand Display -->
+                <div class="hand-section">
+                    <h3>🃏 Hand (<span id="claude-cards">7</span> cards)</h3>
+                    <div id="claude-hand" class="hand-display"></div>
+                </div>
+
+                <div class="timing-info">
+                    <div class="time-stat">
+                        <span class="time-label">Last move:</span>
+                        <span id="claude-last-time" class="time-value">0.0s</span>
+                    </div>
+                    <div class="time-stat">
+                        <span class="time-label">Total time:</span>
+                        <span id="claude-total-time" class="time-value">0.0s</span>
+                    </div>
+                </div>
+                <div class="reasoning-box">
+                    <h3>💭 Reasoning</h3>
+                    <div id="claude-reasoning" class="reasoning-text">Waiting for turn...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Move History Section -->
+    <div id="stats-section" class="stats-section hidden">
+        <h2>📊 Move History</h2>
+        <table id="stats-table" class="stats-table">
+            <thead>
+                <tr>
+                    <th>Turn</th>
+                    <th>Time</th>
+                    <th>Player</th>
+                    <th>Action</th>
+                    <th>Card</th>
+                    <th>Cards Left</th>
+                    <th>Move Time</th>
+                </tr>
+            </thead>
+            <tbody id="stats-body">
+            </tbody>
+        </table>
+    </div>
+
+    <script src="/static/js/game.js"></script>
+</body>
+
+</html>
