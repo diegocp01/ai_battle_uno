@@ -4,184 +4,241 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>UNO: GPT vs Claude</title>
+    <meta name="color-scheme" content="light">
+    <title>AI Battle UNO</title>
     <link rel="stylesheet" href="/static/css/style.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 
 <body>
-    <!-- Decorative background elements -->
-    <div class="bg-orb bg-orb-1"></div>
-    <div class="bg-orb bg-orb-2"></div>
-    <div class="bg-orb bg-orb-3"></div>
-
-    <!-- Modal for selecting models -->
-    <div id="modal-overlay" class="modal-overlay">
-        <div class="modal">
-            <div class="modal-glow"></div>
-            <div class="modal-icon">🎴</div>
-            <h2>UNO Battle</h2>
-            <p>GPT vs Claude</p>
-
-            <label for="gpt-model">GPT Model</label>
-            <select id="gpt-model">
-                <option value="gpt-5-mini">GPT 5 Mini</option>
-                <option value="gpt-5.1-low">GPT 5.1 Low</option>
-                <option value="gpt-5.1" selected>GPT 5.1 Medium</option>
-                <option value="gpt-5.2">GPT 5.2 Medium</option>
-                <option value="gpt-5.2-high">GPT 5.2 High</option>
-            </select>
-
-            <label for="claude-model">Claude Model</label>
-            <select id="claude-model">
-                <option value="claude-haiku-4.5-standard">Claude Haiku 4.5</option>
-                <option value="claude-haiku-4.5" selected>Claude Haiku 4.5 Thinking</option>
-                <option value="claude-sonnet-4.5-standard">Claude Sonnet 4.5</option>
-                <option value="claude-sonnet-4.5">Claude Sonnet 4.5 Thinking</option>
-                <option value="claude-opus-4.5">Claude Opus 4.5 Thinking</option>
-            </select>
-
-            <button id="btn-run" class="btn-run">🎮 Start Battle</button>
+    <!-- Setup -->
+    <main id="setup" class="setup">
+        <div class="setup-heading">
+            <span class="app-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+            <div>
+                <p class="eyebrow">AI Battle</p>
+                <h1>UNO</h1>
+            </div>
         </div>
+
+        <form id="setup-form" class="setup-card" novalidate>
+            <div class="picks">
+                <div class="corner glass" data-seat="0" role="group" aria-label="Player 1">
+                    <div class="corner-title"><span class="avatar" data-avatar></span><span>Player 1</span></div>
+                    <label class="field">
+                        <span>Model</span>
+                        <select data-model aria-label="Player 1 model"></select>
+                    </label>
+                    <label class="field" data-custom hidden>
+                        <span>Model ID</span>
+                        <input type="text" data-custom-id autocomplete="off" spellcheck="false" placeholder="Exact API model ID">
+                    </label>
+                    <div class="field" data-effort-field>
+                        <span id="effort-label-0">Thinking effort</span>
+                        <div class="segmented" role="radiogroup" aria-labelledby="effort-label-0" data-effort></div>
+                    </div>
+                    <p class="hint" data-hint></p>
+                </div>
+
+                <div class="versus glass" aria-hidden="true">vs</div>
+
+                <div class="corner glass" data-seat="1" role="group" aria-label="Player 2">
+                    <div class="corner-title"><span class="avatar" data-avatar></span><span>Player 2</span></div>
+                    <label class="field">
+                        <span>Model</span>
+                        <select data-model aria-label="Player 2 model"></select>
+                    </label>
+                    <label class="field" data-custom hidden>
+                        <span>Model ID</span>
+                        <input type="text" data-custom-id autocomplete="off" spellcheck="false" placeholder="Exact API model ID">
+                    </label>
+                    <div class="field" data-effort-field>
+                        <span id="effort-label-1">Thinking effort</span>
+                        <div class="segmented" role="radiogroup" aria-labelledby="effort-label-1" data-effort></div>
+                    </div>
+                    <p class="hint" data-hint></p>
+                </div>
+            </div>
+
+            <p id="setup-error" class="form-error" role="alert" hidden></p>
+            <button id="btn-start" class="button primary start-button" type="submit">Start match</button>
+            <p class="footnote">No API keys yet? Seat the House Bot on both sides to try the table.</p>
+        </form>
+    </main>
+
+    <!-- Arena -->
+    <div id="arena" class="arena" hidden>
+        <header class="scoreboard glass">
+            <div class="side" data-seat="0">
+                <span class="avatar avatar-lg" data-avatar></span>
+                <div class="side-id">
+                    <div class="side-name" data-name></div>
+                    <div class="side-status">
+                        <span data-status>Waiting for its turn</span>
+                        <span class="thinking" data-thinking hidden>
+                            <span class="dots"><i></i><i></i><i></i></span>Thinking <span class="num" data-timer>0.0s</span>
+                        </span>
+                        <span class="last-card" data-lastcard hidden>Last card</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="score" aria-label="Series score">
+                <span class="score-num" data-score="0">0</span>
+                <span class="score-vs">vs</span>
+                <span class="score-num" data-score="1">0</span>
+            </div>
+
+            <div class="side side-right" data-seat="1">
+                <span class="avatar avatar-lg" data-avatar></span>
+                <div class="side-id">
+                    <div class="side-name" data-name></div>
+                    <div class="side-status">
+                        <span data-status>Waiting for its turn</span>
+                        <span class="thinking" data-thinking hidden>
+                            <span class="dots"><i></i><i></i><i></i></span>Thinking <span class="num" data-timer>0.0s</span>
+                        </span>
+                        <span class="last-card" data-lastcard hidden>Last card</span>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <div class="stage">
+
+            <section class="table" aria-label="Card table">
+                <div class="scene">
+                    <div class="surface" id="surface">
+                        <div class="hand" data-hand="0"></div>
+                        <div class="center">
+                            <div class="pile">
+                                <div class="deck" id="deck"><div class="card card-back"></div></div>
+                                <div class="pile-label">Draw <span class="num" id="deck-count">0</span></div>
+                            </div>
+                            <div class="pile">
+                                <div class="discard" id="discard"></div>
+                                <div class="pile-label"><span class="color-dot" id="color-dot"></span><span id="color-name">Red</span></div>
+                            </div>
+                        </div>
+                        <div class="hand" data-hand="1"></div>
+                    </div>
+                </div>
+
+                <div class="callout" aria-live="polite">
+                    <div class="callout-main" id="callout-main">Shuffling…</div>
+                    <div class="callout-sub"><span class="num" id="turn-label">Turn 1</span><span id="callout-sub"></span></div>
+                    <div class="alert glass" id="alert" role="alert" hidden>
+                        <p id="alert-text"></p>
+                        <div class="alert-actions">
+                            <button class="button primary" id="btn-retry" type="button">Try again</button>
+                            <button class="button secondary" id="btn-autoplay" type="button">Auto-play this turn</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="controls glass">
+                    <button id="btn-pause" class="button secondary" type="button" title="Space">Pause</button>
+                    <button id="btn-step" class="button secondary" type="button" hidden>Next move</button>
+                    <div class="segmented" role="radiogroup" aria-label="Speed" id="speed">
+                        <button type="button" role="radio" data-speed="slow">Slow</button>
+                        <button type="button" role="radio" data-speed="normal">Normal</button>
+                        <button type="button" role="radio" data-speed="fast">Fast</button>
+                    </div>
+                    <button id="btn-details" class="button secondary" type="button" aria-expanded="false" aria-controls="drawer" title="D">Details</button>
+                    <button id="btn-new" class="button secondary" type="button">New matchup</button>
+                </div>
+            </section>
+
+        </div>
+
     </div>
 
-    <!-- Main game area -->
-    <div id="game-container" class="game-container hidden">
-        <div class="game-header">
-            <h1>Turn <span id="turn-number">1</span></h1>
-            <div id="phase-indicator" class="phase-indicator">Ready</div>
+    <!-- Match details: everything that is not the table -->
+    <aside id="drawer" class="drawer glass" aria-label="Match details" hidden>
+        <div class="drawer-head">
+            <h2>Match details</h2>
+            <button id="btn-drawer-close" class="button secondary icon-button" type="button" aria-label="Close details">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
         </div>
-
-        <div class="game-area">
-            <!-- GPT Panel (Left) -->
-            <div class="model-panel gpt-panel">
-                <div class="model-header">
-                    <img src="/static/img/openai.webp" alt="OpenAI" class="model-icon">
-                    <div class="model-info">
-                        <h2 id="gpt-model-name">GPT 5.1 Medium</h2>
-                        <span class="player-label">Player 1</span>
-                    </div>
+        <div class="drawer-body">
+            <aside class="panel" data-seat="0" aria-label="Player 1 details">
+                <div class="panel-head"><span class="panel-name" data-panel-name></span><span class="panel-sub" data-sub></span></div>
+                <dl class="rows">
+                    <div><dt>Cards in hand</dt><dd class="num" data-count>7</dd></div>
+                    <div><dt>Last move</dt><dd data-lastmove>–</dd></div>
+                </dl>
+                <h3>Latest explanation</h3>
+                <p class="explain" data-explain>Waiting for the first move.</p>
+                <details class="reasoning" data-reasoning hidden>
+                    <summary>Reasoning summary</summary>
+                    <pre></pre>
+                </details>
+                <h3 class="ruled">Statistics &amp; timing</h3>
+                <div class="tally">
+                    <div><b class="num" data-wins>0</b><small>Wins</small></div>
+                    <div><b class="num" data-drawn>0</b><small>Drawn</small></div>
+                    <div><b class="num" data-corrected>0</b><small>Corrected</small></div>
                 </div>
-                <div id="gpt-thinking" class="thinking-bubble hidden">
-                    <span class="dot"></span>
-                    <span class="dot"></span>
-                    <span class="dot"></span>
-                    <span>Thinking...</span>
-                    <span id="gpt-timer" class="timer">0.0s</span>
+                <dl class="rows ruled">
+                    <div><dt>Move time</dt><dd class="num" data-last>–</dd></div>
+                    <div><dt>Average</dt><dd class="num" data-avg>–</dd></div>
+                    <div><dt>Game time</dt><dd class="num" data-total>–</dd></div>
+                </dl>
+            </aside>
+            <aside class="panel" data-seat="1" aria-label="Player 2 details">
+                <div class="panel-head"><span class="panel-name" data-panel-name></span><span class="panel-sub" data-sub></span></div>
+                <dl class="rows">
+                    <div><dt>Cards in hand</dt><dd class="num" data-count>7</dd></div>
+                    <div><dt>Last move</dt><dd data-lastmove>–</dd></div>
+                </dl>
+                <h3>Latest explanation</h3>
+                <p class="explain" data-explain>Waiting for the first move.</p>
+                <details class="reasoning" data-reasoning hidden>
+                    <summary>Reasoning summary</summary>
+                    <pre></pre>
+                </details>
+                <h3 class="ruled">Statistics &amp; timing</h3>
+                <div class="tally">
+                    <div><b class="num" data-wins>0</b><small>Wins</small></div>
+                    <div><b class="num" data-drawn>0</b><small>Drawn</small></div>
+                    <div><b class="num" data-corrected>0</b><small>Corrected</small></div>
                 </div>
-
-                <!-- GPT Hand Display -->
-                <div class="hand-section">
-                    <h3>🃏 Hand (<span id="gpt-cards">7</span> cards)</h3>
-                    <div id="gpt-hand" class="hand-display"></div>
-                </div>
-
-                <div class="timing-info">
-                    <div class="time-stat">
-                        <span class="time-label">Last move:</span>
-                        <span id="gpt-last-time" class="time-value">0.0s</span>
-                    </div>
-                    <div class="time-stat">
-                        <span class="time-label">Total time:</span>
-                        <span id="gpt-total-time" class="time-value">0.0s</span>
-                    </div>
-                </div>
-                <div class="reasoning-box">
-                    <h3>💭 Reasoning</h3>
-                    <div id="gpt-reasoning" class="reasoning-text">Waiting for turn...</div>
-                </div>
+                <dl class="rows ruled">
+                    <div><dt>Move time</dt><dd class="num" data-last>–</dd></div>
+                    <div><dt>Average</dt><dd class="num" data-avg>–</dd></div>
+                    <div><dt>Game time</dt><dd class="num" data-total>–</dd></div>
+                </dl>
+            </aside>
+        <section class="feed" aria-label="Play by play">
+            <div class="feed-head">
+                <h2>Play by play</h2>
+                <span class="num" id="feed-count">0 moves</span>
             </div>
+            <ol class="feed-list" id="feed-list"></ol>
+            <p class="feed-empty" id="feed-empty">Every move and each model's reasoning will be listed here.</p>
+        </section>
+        </div>
+    </aside>
 
-            <!-- UNO Arena (Center) -->
-            <div class="arena-container">
-                <div class="uno-arena">
-                    <div class="deck-display">
-                        <div class="deck-stack">
-                            <div class="deck-card-back"></div>
-                            <div class="deck-card-back"></div>
-                            <div class="deck-card-back deck-top"></div>
-                        </div>
-                        <div class="deck-label">Deck (<span id="deck-remaining">26</span>)</div>
-                    </div>
-
-                    <div class="discard-display">
-                        <div id="top-card" class="uno-card card-red">
-                            <div class="card-corner top-left">0</div>
-                            <div class="card-center">0</div>
-                            <div class="card-corner bottom-right">0</div>
-                            <div class="card-oval"></div>
-                        </div>
-                        <div class="discard-label">Discard Pile</div>
-                    </div>
-
-                    <div class="turn-display">
-                        <div id="current-player-indicator" class="current-player">GPT's Turn</div>
-                    </div>
-                </div>
-
-                <div id="result-display" class="result-display">Get ready to play!</div>
-                <div id="game-status" class="game-status">Starting game...</div>
-            </div>
-
-            <!-- Claude Panel (Right) -->
-            <div class="model-panel claude-panel">
-                <div class="model-header">
-                    <img src="/static/img/anthropic.jpeg" alt="Anthropic" class="model-icon">
-                    <div class="model-info">
-                        <h2 id="claude-model-name">Claude Haiku 4.5 Thinking</h2>
-                        <span class="player-label">Player 2</span>
-                    </div>
-                </div>
-                <div id="claude-thinking" class="thinking-bubble hidden">
-                    <span class="dot"></span>
-                    <span class="dot"></span>
-                    <span class="dot"></span>
-                    <span>Thinking...</span>
-                    <span id="claude-timer" class="timer">0.0s</span>
-                </div>
-
-                <!-- Claude Hand Display -->
-                <div class="hand-section">
-                    <h3>🃏 Hand (<span id="claude-cards">7</span> cards)</h3>
-                    <div id="claude-hand" class="hand-display"></div>
-                </div>
-
-                <div class="timing-info">
-                    <div class="time-stat">
-                        <span class="time-label">Last move:</span>
-                        <span id="claude-last-time" class="time-value">0.0s</span>
-                    </div>
-                    <div class="time-stat">
-                        <span class="time-label">Total time:</span>
-                        <span id="claude-total-time" class="time-value">0.0s</span>
-                    </div>
-                </div>
-                <div class="reasoning-box">
-                    <h3>💭 Reasoning</h3>
-                    <div id="claude-reasoning" class="reasoning-text">Waiting for turn...</div>
-                </div>
+    <!-- Result -->
+    <div id="result" class="result" hidden>
+        <div class="result-card glass" role="dialog" aria-modal="true" aria-labelledby="result-title">
+            <div class="avatar avatar-xl" id="result-avatar"></div>
+            <p class="result-kicker" id="result-kicker">Winner</p>
+            <h2 id="result-title"></h2>
+            <p class="result-sub" id="result-sub"></p>
+            <table class="result-table">
+                <thead>
+                    <tr><th></th><th data-result-name="0"></th><th data-result-name="1"></th></tr>
+                </thead>
+                <tbody id="result-body"></tbody>
+            </table>
+            <div class="result-actions">
+                <button class="button primary" id="btn-rematch" type="button">Rematch</button>
+                <button class="button secondary" id="btn-result-new" type="button">New matchup</button>
+                <button class="button secondary" id="btn-result-close" type="button">Review the table</button>
             </div>
         </div>
-    </div>
-
-    <!-- Move History Section -->
-    <div id="stats-section" class="stats-section hidden">
-        <h2>📊 Move History</h2>
-        <table id="stats-table" class="stats-table">
-            <thead>
-                <tr>
-                    <th>Turn</th>
-                    <th>Time</th>
-                    <th>Player</th>
-                    <th>Action</th>
-                    <th>Card</th>
-                    <th>Cards Left</th>
-                    <th>Move Time</th>
-                </tr>
-            </thead>
-            <tbody id="stats-body">
-            </tbody>
-        </table>
     </div>
 
     <script src="/static/js/game.js"></script>

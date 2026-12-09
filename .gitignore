@@ -13,3 +13,5 @@ __pycache__/
 # mac / editor
 .DS_Store
 .vscode/
+# local tooling
+.claude/

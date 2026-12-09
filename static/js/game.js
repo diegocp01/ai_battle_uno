@@ -1,373 +1,739 @@
-// DOM Elements
-const modalOverlay = document.getElementById('modal-overlay');
-const gptModelSelect = document.getElementById('gpt-model');
-const claudeModelSelect = document.getElementById('claude-model');
-const btnRun = document.getElementById('btn-run');
-const gameContainer = document.getElementById('game-container');
-const statsSection = document.getElementById('stats-section');
-const phaseIndicator = document.getElementById('phase-indicator');
+(() => {
+    'use strict';
 
-// Model name display elements
-const gptModelNameEl = document.getElementById('gpt-model-name');
-const claudeModelNameEl = document.getElementById('claude-model-name');
+    // ---------- small helpers ----------
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// Turn display elements
-const turnNumberEl = document.getElementById('turn-number');
-const gameStatusEl = document.getElementById('game-status');
-const resultDisplayEl = document.getElementById('result-display');
-const currentPlayerIndicator = document.getElementById('current-player-indicator');
-
-// Card display elements
-const topCardEl = document.getElementById('top-card');
-const deckRemainingEl = document.getElementById('deck-remaining');
-
-// GPT elements
-const gptThinkingEl = document.getElementById('gpt-thinking');
-const gptCardsEl = document.getElementById('gpt-cards');
-const gptHandEl = document.getElementById('gpt-hand');
-const gptReasoningEl = document.getElementById('gpt-reasoning');
-const gptTimerEl = document.getElementById('gpt-timer');
-const gptLastTimeEl = document.getElementById('gpt-last-time');
-const gptTotalTimeEl = document.getElementById('gpt-total-time');
-
-// Claude elements
-const claudeThinkingEl = document.getElementById('claude-thinking');
-const claudeCardsEl = document.getElementById('claude-cards');
-const claudeHandEl = document.getElementById('claude-hand');
-const claudeReasoningEl = document.getElementById('claude-reasoning');
-const claudeTimerEl = document.getElementById('claude-timer');
-const claudeLastTimeEl = document.getElementById('claude-last-time');
-const claudeTotalTimeEl = document.getElementById('claude-total-time');
-
-// Stats table
-const statsBody = document.getElementById('stats-body');
-
-// Card symbol mapping
-const CARD_SYMBOLS = {
-    'skip': '⊘',
-    'reverse': '⟲',
-    'draw2': '+2',
-    'wild': '★',
-    'wild_draw4': '+4'
-};
-
-// Game state
-let isRunning = false;
-let timerInterval = null;
-let timerStartTime = null;
-
-// Initialize
-btnRun.addEventListener('click', startGame);
-
-function startTimer(player) {
-    stopTimer();
-    timerStartTime = Date.now();
-
-    const timerEl = player === 'gpt' ? gptTimerEl : claudeTimerEl;
-    timerEl.textContent = '0.0s';
-
-    timerInterval = setInterval(() => {
-        const elapsed = (Date.now() - timerStartTime) / 1000;
-        timerEl.textContent = elapsed.toFixed(1) + 's';
-    }, 100);
-}
-
-function stopTimer() {
-    if (timerInterval) {
-        clearInterval(timerInterval);
-        timerInterval = null;
-    }
-}
-
-function getCardDisplayValue(card) {
-    if (card.type === 'wild') {
-        return CARD_SYMBOLS[card.value] || '★';
-    } else if (card.type === 'action') {
-        return CARD_SYMBOLS[card.value] || card.value;
-    } else {
-        return card.value;
-    }
-}
-
-function createCardElement(card, isSmall = false) {
-    const cardDiv = document.createElement('div');
-    const colorClass = card.color === 'wild' ? 'card-wild' : `card-${card.color}`;
-    const displayValue = getCardDisplayValue(card);
-
-    cardDiv.className = `uno-card ${colorClass}${isSmall ? ' card-small' : ''}`;
-
-    if (card.type === 'action' || card.type === 'wild') {
-        cardDiv.classList.add('card-special');
+    function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
     }
 
-    cardDiv.innerHTML = `
-        <div class="card-corner top-left">${displayValue}</div>
-        <div class="card-center">${displayValue}</div>
-        <div class="card-corner bottom-right">${displayValue}</div>
-        <div class="card-oval"></div>
-    `;
-    return cardDiv;
-}
-
-function renderHand(handEl, cards) {
-    handEl.innerHTML = '';
-    cards.forEach((card, index) => {
-        const cardEl = createCardElement(card, true);
-        cardEl.style.animationDelay = `${index * 0.05}s`;
-        handEl.appendChild(cardEl);
-    });
-}
-
-function updateCardDisplay(card, chosenColor = null) {
-    if (!card) return;
-
-    // Remove all color classes
-    topCardEl.classList.remove('card-red', 'card-blue', 'card-green', 'card-yellow', 'card-wild');
-    topCardEl.classList.remove('card-special');
-
-    // Add the correct color class
-    if (card.color === 'wild') {
-        topCardEl.classList.add('card-wild');
-        // Show chosen color indicator
-        if (chosenColor) {
-            topCardEl.dataset.chosenColor = chosenColor;
-        }
-    } else {
-        topCardEl.classList.add(`card-${card.color}`);
-    }
-
-    if (card.type === 'action' || card.type === 'wild') {
-        topCardEl.classList.add('card-special');
-    }
-
-    // Update display value
-    const displayValue = getCardDisplayValue(card);
-    topCardEl.querySelector('.card-corner.top-left').textContent = displayValue;
-    topCardEl.querySelector('.card-center').textContent = displayValue;
-    topCardEl.querySelector('.card-corner.bottom-right').textContent = displayValue;
-
-    // Add animation
-    topCardEl.classList.add('card-played');
-    setTimeout(() => topCardEl.classList.remove('card-played'), 500);
-}
-
-async function startGame() {
-    const gptModel = gptModelSelect.value;
-    const claudeModel = claudeModelSelect.value;
-
-    try {
-        const response = await fetch('/api/start-games', {
+    async function api(path, body) {
+        const response = await fetch(path, body === undefined ? {} : {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                gpt_model: gptModel,
-                claude_model: claudeModel
-            })
+            body: JSON.stringify(body),
+        });
+        let data = {};
+        try { data = await response.json(); } catch (_) { /* non-JSON error page */ }
+        if (!response.ok) throw new Error(data.error || `The server answered ${response.status}.`);
+        return data;
+    }
+
+    const store = {
+        get(key, fallback) {
+            try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (_) { return fallback; }
+        },
+        set(key, value) {
+            try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* private mode */ }
+        },
+    };
+
+    // ---------- cards ----------
+    const ICONS = {
+        skip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M6 18 18 6"/></svg>',
+        reverse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h13l-3.5-4M20 15H7l3.5 4"/></svg>',
+        bot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4M9 13v2M15 13v2"/><circle cx="12" cy="3.5" r="1"/></svg>',
+    };
+    const COLOR_ORDER = ['red', 'yellow', 'green', 'blue', 'wild'];
+    const VALUE_ORDER = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'skip', 'reverse', 'draw2', 'wild', 'wild_draw4'];
+    const VALUE_NAMES = { skip: 'Skip', reverse: 'Reverse', draw2: '+2', wild: 'Wild', wild_draw4: 'Wild +4' };
+    const capitalize = (word) => word.charAt(0).toUpperCase() + word.slice(1);
+
+    function cardLabel(card) {
+        const name = VALUE_NAMES[card.value] || card.value;
+        return card.type === 'wild' ? name : `${capitalize(card.color)} ${name}`;
+    }
+
+    function fillGlyph(node, value, corner) {
+        if (ICONS[value]) node.innerHTML = ICONS[value];
+        else if (value === 'draw2') node.textContent = '+2';
+        else if (value === 'wild_draw4') node.textContent = '+4';
+        else if (value === 'wild') node.textContent = corner ? 'W' : '';
+        else node.textContent = value;
+    }
+
+    function makeCard(card) {
+        const node = el('div', `card c-${card.color}`);
+        node.dataset.id = card.id;
+        node.setAttribute('role', 'img');
+        node.setAttribute('aria-label', cardLabel(card));
+        const face = el('span', 'face' + (card.value === 'draw2' || card.value === 'wild_draw4' ? ' small' : ''));
+        const glyph = el('span');
+        fillGlyph(glyph, card.value, false);
+        face.append(glyph);
+        const topLeft = el('span', 'idx tl');
+        const bottomRight = el('span', 'idx br');
+        fillGlyph(topLeft, card.value, true);
+        fillGlyph(bottomRight, card.value, true);
+        node.append(topLeft, face, bottomRight);
+        return node;
+    }
+
+    function makeChip(card) {
+        return el('span', `chip c-${card.color}`, cardLabel(card));
+    }
+
+    function makeAvatar(target, provider) {
+        target.replaceChildren();
+        if (provider === 'openai' || provider === 'anthropic') {
+            const img = el('img');
+            img.src = `/static/img/mascot-${provider === 'openai' ? 'codex' : 'claude'}.png`;
+            img.alt = '';
+            target.append(img);
+        } else {
+            target.innerHTML = ICONS.bot;
+        }
+    }
+
+    // Stable, slightly messy rotation so the discard pile looks hand-thrown.
+    const tilt = (id) => ((id * 37) % 23) - 11;
+
+    // ---------- elements ----------
+    const setupEl = $('#setup');
+    const arenaEl = $('#arena');
+    const tableEl = $('.table');
+    const deckEl = $('#deck');
+    const discardEl = $('#discard');
+    const surfaceEl = $('#surface');
+    // Each player appears twice: a side of the scoreboard pill and a detail panel.
+    const seats = [0, 1].map((index) => {
+        const side = $(`.side[data-seat="${index}"]`);
+        const panel = $(`.panel[data-seat="${index}"]`);
+        return {
+            root: panel,
+            roots: [side, panel],
+            hand: $(`.hand[data-hand="${index}"]`),
+            avatar: $('[data-avatar]', side),
+            name: $('[data-name]', side),
+            status: $('[data-status]', side),
+            thinking: $('[data-thinking]', side),
+            timer: $('[data-timer]', side),
+            lastCard: $('[data-lastcard]', side),
+            sub: $('[data-sub]', panel),
+            panelName: $('[data-panel-name]', panel),
+            count: $('[data-count]', panel),
+            lastMove: $('[data-lastmove]', panel),
+            explain: $('[data-explain]', panel),
+            reasoning: $('[data-reasoning]', panel),
+            wins: $('[data-wins]', panel),
+            drawn: $('[data-drawn]', panel),
+            corrected: $('[data-corrected]', panel),
+            last: $('[data-last]', panel),
+            avg: $('[data-avg]', panel),
+            total: $('[data-total]', panel),
+        };
+    });
+    const feedList = $('#feed-list');
+    const btnPause = $('#btn-pause');
+    const btnStep = $('#btn-step');
+    const alertEl = $('#alert');
+
+    // ---------- match state ----------
+    const SPEEDS = { slow: 2200, normal: 1100, fast: 250 };
+    let config = null;
+    let state = null;
+    let matchup = null;          // the two player choices sent to the server
+    let scores = [0, 0];
+    let gamesPlayed = 0;
+    let loopToken = 0;
+    let paused = false;
+    let stepOnce = false;
+    let speed = store.get('uno.speed', 'normal');
+    let timerHandle = null;
+    let alertResolve = null;
+
+    // ---------- setup screen ----------
+    const corners = $$('.corner').map((root) => ({
+        root,
+        avatar: $('[data-avatar]', root),
+        select: $('[data-model]', root),
+        customField: $('[data-custom]', root),
+        customInput: $('[data-custom-id]', root),
+        effortField: $('[data-effort-field]', root),
+        effort: $('[data-effort]', root),
+        hint: $('[data-hint]', root),
+    }));
+
+    const providerOf = (key) => {
+        if (key.startsWith('custom-')) return key.slice(7);
+        return config.models.find((m) => m.key === key).provider;
+    };
+
+    function buildSetup() {
+        const saved = store.get('uno.matchup', null);
+        corners.forEach((corner, seat) => {
+            for (const provider of config.providers) {
+                const group = el('optgroup');
+                group.label = provider.name;
+                for (const model of config.models.filter((m) => m.provider === provider.key)) {
+                    const option = el('option', '', model.label);
+                    option.value = model.key;
+                    group.append(option);
+                }
+                if (provider.key !== 'bot') {
+                    const option = el('option', '', `Other ${provider.name} model…`);
+                    option.value = `custom-${provider.key}`;
+                    group.append(option);
+                }
+                corner.select.append(group);
+            }
+            for (const effort of config.efforts) {
+                const button = el('button', '', effort);
+                button.type = 'button';
+                button.setAttribute('role', 'radio');
+                button.dataset.value = effort;
+                button.addEventListener('click', () => setEffort(corner, effort));
+                corner.effort.append(button);
+            }
+
+            const preferred = seat === 0 ? 'openai' : 'anthropic';
+            const ready = config.providers.find((p) => p.key === preferred).ready;
+            let choice = { model: ready ? config.defaults[preferred] : config.defaults.bot, effort: config.default_effort };
+            const previous = saved && saved[seat];
+            if (previous && [...corner.select.options].some((o) => o.value === previous.model)) choice = previous;
+
+            corner.select.value = choice.model;
+            corner.customInput.value = choice.custom_id || '';
+            setEffort(corner, config.efforts.includes(choice.effort) ? choice.effort : config.default_effort);
+            corner.select.addEventListener('change', () => refreshCorner(corner));
+            refreshCorner(corner);
+        });
+    }
+
+    function setEffort(corner, effort) {
+        for (const button of corner.effort.children) {
+            button.setAttribute('aria-checked', String(button.dataset.value === effort));
+        }
+        corner.effortValue = effort;
+    }
+
+    function refreshCorner(corner) {
+        const key = corner.select.value;
+        const provider = providerOf(key);
+        const info = config.providers.find((p) => p.key === provider);
+        corner.root.dataset.provider = provider;
+        makeAvatar(corner.avatar, provider);
+        corner.customField.hidden = !key.startsWith('custom-');
+        corner.effortField.hidden = provider === 'bot';
+        corner.hint.classList.toggle('warn', !info.ready);
+        if (provider === 'bot') corner.hint.textContent = 'Plays a simple built-in strategy. No API key needed.';
+        else if (!info.ready) corner.hint.textContent = `No ${info.name} API key found in .env, so this player's moves will fail.`;
+        else corner.hint.textContent = '';
+    }
+
+    function readMatchup() {
+        return corners.map((corner) => ({
+            model: corner.select.value,
+            effort: corner.effortValue,
+            custom_id: corner.customInput.value.trim(),
+        }));
+    }
+
+    $('#setup-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        matchup = readMatchup();
+        store.set('uno.matchup', matchup);
+        scores = [0, 0];
+        gamesPlayed = 0;
+        await startGame();
+    });
+
+    async function startGame() {
+        const errorEl = $('#setup-error');
+        const startButton = $('#btn-start');
+        errorEl.hidden = true;
+        startButton.disabled = true;
+        try {
+            const data = await api('/api/games', { players: matchup, starter: gamesPlayed % 2 });
+            beginMatch(data.game);
+        } catch (error) {
+            showSetup();
+            errorEl.textContent = error.message;
+            errorEl.hidden = false;
+        } finally {
+            startButton.disabled = false;
+        }
+    }
+
+    function showSetup() {
+        loopToken++;
+        stopTimer();
+        $('#result').hidden = true;
+        arenaEl.hidden = true;
+        drawerEl.hidden = true;
+        setupEl.hidden = false;
+    }
+
+    // ---------- arena rendering ----------
+    function beginMatch(game) {
+        state = game;
+        paused = false;
+        stepOnce = false;
+        setupEl.hidden = true;
+        $('#result').hidden = true;
+        arenaEl.hidden = false;
+        hideAlert();
+
+        const sameProvider = game.players[0].provider === game.players[1].provider;
+        game.players.forEach((player, seat) => {
+            const ui = seats[seat];
+            const providerName = config.providers.find((p) => p.key === player.provider).name;
+            for (const node of ui.roots) {
+                node.dataset.provider = player.provider;
+                node.dataset.alt = String(sameProvider && seat === 1);
+            }
+            ui.name.textContent = player.label;
+            ui.panelName.textContent = player.label;
+            ui.sub.textContent = player.effort ? `${providerName} · ${capitalize(player.effort)} effort` : providerName;
+            makeAvatar(ui.avatar, player.provider);
+            ui.hand.replaceChildren();
+            ui.lastMove.replaceChildren('–');
+            ui.explain.textContent = 'Waiting for the first move.';
+            ui.reasoning.hidden = true;
+            $(`[data-result-name="${seat}"]`).textContent = player.label;
         });
 
-        const data = await response.json();
-        if (data.success) {
-            modalOverlay.classList.add('hidden');
-            gameContainer.classList.remove('hidden');
-            statsSection.classList.remove('hidden');
+        feedList.replaceChildren();
+        $('#feed-empty').hidden = false;
+        $('#feed-count').textContent = '0 moves';
+        $('#callout-main').textContent = `${game.players[game.current].label} opens.`;
+        $('#callout-sub').textContent = `The first card is ${cardLabel(game.top)}.`;
+        updateControls();
+        renderScores();
+        render();
+        setDrawer(store.get('uno.details', false) && innerWidth >= 1100);
 
-            updateUI(data.game_state);
-            runGameLoop();
-        }
-    } catch (error) {
-        console.error('Error starting game:', error);
-        alert('Failed to start game. Check console for details.');
+        const token = ++loopToken;
+        runLoop(token);
     }
-}
 
-async function runGameLoop() {
-    if (isRunning) return;
-    isRunning = true;
+    function renderScores() {
+        scores.forEach((score, seat) => {
+            $(`[data-score="${seat}"]`).textContent = score;
+            seats[seat].wins.textContent = score;
+        });
+    }
 
-    while (isRunning) {
-        // Get current state
-        const stateResponse = await fetch('/api/game-state');
-        const state = await stateResponse.json();
+    const seconds = (value) => `${value.toFixed(1)}s`;
 
-        if (state.game_over) {
-            // Show winner
-            const winner = state.winner === 'gpt' ? 'GPT' : 'Claude';
-            resultDisplayEl.textContent = `🏆 ${winner} Wins!`;
-            resultDisplayEl.className = `result-display winner-${state.winner}`;
-            gameStatusEl.textContent = `🎉 ${winner} played all their cards!`;
-            phaseIndicator.textContent = 'Game Over';
-            isRunning = false;
-            break;
+    function render() {
+        state.players.forEach((player, seat) => {
+            const ui = seats[seat];
+            const { stats } = player;
+            const isTurn = !state.over && state.current === seat;
+            ui.count.textContent = player.hand.length;
+            ui.drawn.textContent = stats.drawn;
+            ui.corrected.textContent = stats.corrections;
+            ui.last.textContent = stats.moves ? seconds(stats.time_last) : '–';
+            ui.avg.textContent = stats.moves ? seconds(stats.time_total / stats.moves) : '–';
+            ui.total.textContent = stats.moves ? seconds(stats.time_total) : '–';
+            ui.lastCard.hidden = player.hand.length !== 1 || state.over;
+            const cards = `${player.hand.length} card${player.hand.length === 1 ? '' : 's'}`;
+            if (state.over) ui.status.textContent = state.winner === seat ? 'Winner' : `${cards} left`;
+            else ui.status.textContent = isTurn ? `${cards} · its turn` : cards;
+            for (const node of ui.roots) node.classList.toggle('is-turn', isTurn);
+            layoutHand(seat);
+        });
+        renderPiles();
+        $('#turn-label').textContent = state.over ? 'Game over' : `Turn ${state.turn}`;
+    }
+
+    // The detail panel keeps the player's most recent move, explanation and reasoning.
+    function showLatest(event) {
+        const ui = seats[event.seat];
+        if (event.action === 'play') ui.lastMove.replaceChildren(makeChip(event.card));
+        else ui.lastMove.replaceChildren(event.action === 'draw' ? 'Drew a card' : 'Passed');
+        ui.explain.textContent = event.comment || correctionText(event) || 'No explanation given.';
+        ui.reasoning.hidden = !event.thinking;
+        ui.reasoning.open = false;
+        $('pre', ui.reasoning).textContent = event.thinking;
+    }
+
+    function renderPiles() {
+        $('#deck-count').textContent = state.deck_count;
+        deckEl.style.opacity = state.deck_count ? '1' : '0.25';
+        discardEl.replaceChildren(...state.discard_tail.map((card, index, all) => {
+            const node = makeCard(card);
+            const isTop = index === all.length - 1;
+            node.style.transform = `rotate(${isTop ? tilt(card.id) / 2 : tilt(card.id)}deg)`;
+            return node;
+        }));
+        $('#color-dot').style.background = `var(--c-${state.active_color})`;
+        $('#color-name').textContent = `${capitalize(state.active_color)} is live`;
+    }
+
+    // Position of an element on the table surface, before the 3D tilt is applied.
+    function localBox(node) {
+        let x = 0;
+        let y = 0;
+        for (let current = node; current && current !== surfaceEl; current = current.offsetParent) {
+            x += current.offsetLeft;
+            y += current.offsetTop;
         }
+        return { x, y, width: node.offsetWidth, height: node.offsetHeight };
+    }
 
-        const currentPlayer = state.current_player;
-        const playerName = currentPlayer === 'gpt' ? 'GPT' : 'Claude';
+    const HAND_PAD = 16;
 
-        // Update turn indicator
-        currentPlayerIndicator.textContent = `${playerName}'s Turn`;
-        currentPlayerIndicator.className = `current-player ${currentPlayer}-turn`;
-        phaseIndicator.textContent = `Turn ${state.turn_number}`;
+    function handOrigin(handEl, cw) {
+        const box = localBox(handEl);
+        return { x: box.x + box.width / 2 - cw / 2, y: box.y + HAND_PAD };
+    }
 
-        await sleep(800);
+    const poseTransform = (pose) => `translate3d(${pose.x}px, ${pose.y}px, ${pose.z}px) rotate(${pose.rotate}deg)`;
 
-        // Show thinking indicator for current player
-        const thinkingEl = currentPlayer === 'gpt' ? gptThinkingEl : claudeThinkingEl;
-        thinkingEl.classList.remove('hidden');
-        gameStatusEl.textContent = `${playerName} is thinking...`;
-        resultDisplayEl.textContent = '🤔 Choosing a card...';
-        startTimer(currentPlayer);
+    function layoutHand(seat) {
+        const player = state.players[seat];
+        const handEl = seats[seat].hand;
+        const cards = [...player.hand].sort((a, b) =>
+            COLOR_ORDER.indexOf(a.color) - COLOR_ORDER.indexOf(b.color) ||
+            VALUE_ORDER.indexOf(a.value) - VALUE_ORDER.indexOf(b.value) || a.id - b.id);
+        const existing = new Map([...handEl.children].map((node) => [Number(node.dataset.id), node]));
+        const playable = new Set(player.playable);
+        const cw = deckEl.offsetWidth;
+        const count = cards.length;
+        const step = count > 1 ? Math.min(cw * 0.86, (handEl.clientWidth - cw - 12) / (count - 1)) : 0;
+        const middle = (count - 1) / 2;
+        const towardCenter = seat === 0 ? 1 : -1;
+        const fresh = [];
 
-        // Make the move
-        try {
-            const moveResponse = await fetch('/api/next-move', { method: 'POST' });
-            const moveData = await moveResponse.json();
+        cards.forEach((card, index) => {
+            let node = existing.get(card.id);
+            existing.delete(card.id);
+            const offset = index - middle;
+            const spread = middle ? offset / middle : 0;
+            const raised = playable.has(card.id);
+            const pose = {
+                x: offset * step,
+                y: spread * spread * 7 * -towardCenter + (raised ? 9 * towardCenter : 0),
+                z: raised ? 22 : 0,
+                rotate: spread * Math.min(7, count) * -towardCenter,
+            };
 
-            stopTimer();
-            thinkingEl.classList.add('hidden');
-
-            if (moveData.success) {
-                // Show the move result
-                const action = moveData.action;
-                const card = moveData.card;
-                const effect = moveData.effect;
-                const player = moveData.player;
-                const pName = player === 'gpt' ? 'GPT' : 'Claude';
-
-                if (action === 'play' && card) {
-                    let cardText = formatCardForDisplay(card);
-                    resultDisplayEl.textContent = `${pName} played ${cardText}`;
-                    resultDisplayEl.className = `result-display card-${card.color === 'wild' ? 'wild' : card.color}-text`;
-
-                    if (effect) {
-                        gameStatusEl.textContent = effect;
-                    } else {
-                        gameStatusEl.textContent = `Card played!`;
-                    }
-                    updateCardDisplay(card, moveData.game_state.chosen_color);
-                } else {
-                    resultDisplayEl.textContent = `${pName} drew a card`;
-                    resultDisplayEl.className = 'result-display draw-action';
-                    gameStatusEl.textContent = 'No playable cards - drew from deck';
-                }
-
-                updateUI(moveData.game_state);
-
-                // Wait before next turn
-                await sleep(1500);
-            } else {
-                console.error('Move error:', moveData.error);
-                gameStatusEl.textContent = 'Error: ' + moveData.error;
-                isRunning = false;
-                break;
+            if (!node) {
+                // New cards start on the draw pile and slide into the hand.
+                node = makeCard(card);
+                const origin = handOrigin(handEl, cw);
+                const deck = localBox(deckEl);
+                node.style.transition = 'none';
+                node.style.transform = `translate3d(${deck.x - origin.x}px, ${deck.y - origin.y}px, 10px)`;
+                handEl.append(node);
+                fresh.push(node);
             }
-        } catch (error) {
-            console.error('API error:', error);
-            gameStatusEl.textContent = 'API Error - check console';
+            node.pose = pose;
+            node.style.zIndex = index + 1;
+            node.classList.toggle('playable', raised);
+            if (!fresh.includes(node)) node.style.transform = poseTransform(pose);
+        });
+
+        existing.forEach((node) => node.remove());
+        handEl.classList.toggle('choosing', playable.size > 0);
+
+        if (fresh.length) {
+            handEl.getBoundingClientRect(); // commit the starting position before animating
+            fresh.forEach((node, index) => {
+                node.style.transition = '';
+                node.style.transitionDelay = `${index * 110}ms`;
+                node.style.transform = poseTransform(node.pose);
+                setTimeout(() => { node.style.transitionDelay = ''; }, 800 + index * 110);
+            });
+        }
+    }
+
+    async function flyToDiscard(seat, card) {
+        const handEl = seats[seat].hand;
+        const source = $(`[data-id="${card.id}"]`, handEl);
+        if (!source || reducedMotion) { if (source) source.remove(); return; }
+        const origin = handOrigin(handEl, deckEl.offsetWidth);
+        const pile = localBox(discardEl);
+        const from = source.pose || { x: 0, y: 0, z: 0, rotate: 0 };
+        const to = { x: pile.x - origin.x, y: pile.y - origin.y, z: 4, rotate: tilt(card.id) / 2 };
+        const peak = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2, z: 90, rotate: (from.rotate + to.rotate) / 2 };
+
+        const flyer = makeCard(card);
+        flyer.classList.add('flyer');
+        flyer.style.left = `${origin.x}px`;
+        flyer.style.top = `${origin.y}px`;
+        surfaceEl.append(flyer);
+        source.remove();
+
+        const flight = flyer.animate([
+            { transform: poseTransform(from), easing: 'cubic-bezier(0.3, 0, 0.6, 1)' },
+            { transform: poseTransform(peak), easing: 'cubic-bezier(0.3, 0, 0.4, 1)' },
+            { transform: poseTransform(to) },
+        ], { duration: 520, fill: 'forwards' });
+        // Background tabs stop producing frames, so never let the game wait on the animation alone.
+        await Promise.race([flight.finished.catch(() => {}), sleep(760)]);
+        flyer.remove();
+    }
+
+    // ---------- narration ----------
+    function describe(event, players) {
+        const me = players[event.seat].label;
+        const other = players[1 - event.seat].label;
+        if (event.action === 'play') {
+            const parts = [];
+            if (event.chosen_color) parts.push(`Color is now ${event.chosen_color}.`);
+            if (event.effect === 'skip') parts.push(`${other} misses a turn.`);
+            if (event.effect === 'draw') parts.push(`${other} draws ${event.victim_drew} and misses a turn.`);
+            return { main: `${me} played ${cardLabel(event.card)}.`, sub: parts.join(' ') };
+        }
+        if (event.action === 'draw') return { main: `${me} drew a card.`, sub: event.reshuffled ? 'The discard pile was reshuffled into the draw pile.' : '' };
+        return { main: `${me} passed.`, sub: 'There are no cards left to draw.' };
+    }
+
+    function correctionText(event) {
+        if (event.correction === 'illegal_card') {
+            return `Asked for ${event.attempted}, which was not a legal play. The table played ${cardLabel(event.card)} instead.`;
+        }
+        if (event.correction === 'nothing_playable') return `Asked for ${event.attempted} with nothing playable, so it drew instead.`;
+        if (event.correction === 'autoplay') return 'The model call failed, so the table auto-played this turn.';
+        return '';
+    }
+
+    function addFeedItem(event, players) {
+        const player = players[event.seat];
+        const item = el('li', 'ev');
+        item.dataset.provider = player.provider;
+        item.dataset.alt = seats[event.seat].root.dataset.alt;
+
+        const body = el('div', 'ev-body');
+        if (event.action === 'play') {
+            body.append('Played', makeChip(event.card));
+            if (event.chosen_color) body.append(el('span', `chip c-${event.chosen_color}`, `→ ${capitalize(event.chosen_color)}`));
+            if (event.effect === 'skip') body.append(el('span', 'tag', 'opponent skipped'));
+            if (event.effect === 'draw') body.append(el('span', 'tag', `opponent +${event.victim_drew}`));
+        } else {
+            body.append(event.action === 'draw' ? 'Drew a card' : 'Passed');
+        }
+        body.append(el('span', 'tag', `${event.hand_sizes[event.seat]} left`));
+        item.append(el('span', 'ev-turn', `#${event.turn}`), el('span', 'ev-who', player.label), body,
+            el('span', 'ev-time', seconds(event.elapsed)));
+
+        const more = el('div', 'ev-more');
+        if (event.comment) more.append(el('p', 'ev-comment', event.comment));
+        const note = correctionText(event);
+        if (note) more.append(el('p', 'ev-note', note));
+        if (event.thinking) {
+            const details = el('details');
+            details.append(el('summary', '', 'Reasoning summary'), el('pre', '', event.thinking));
+            more.append(details);
+        }
+        if (more.children.length) item.append(more);
+
+        feedList.prepend(item);
+        $('#feed-empty').hidden = true;
+        const total = feedList.children.length;
+        $('#feed-count').textContent = `${total} move${total === 1 ? '' : 's'}`;
+    }
+
+    // ---------- game loop ----------
+    function startTimer(seat) {
+        stopTimer();
+        const ui = seats[seat];
+        const started = performance.now();
+        ui.status.hidden = true;
+        ui.thinking.hidden = false;
+        ui.timer.textContent = '0.0s';
+        timerHandle = setInterval(() => {
+            ui.timer.textContent = seconds((performance.now() - started) / 1000);
+        }, 100);
+    }
+
+    function stopTimer() {
+        clearInterval(timerHandle);
+        seats.forEach((ui) => { ui.thinking.hidden = true; ui.status.hidden = false; });
+    }
+
+    function showAlert(message) {
+        $('#alert-text').textContent = message;
+        alertEl.hidden = false;
+        return new Promise((resolve) => { alertResolve = resolve; });
+    }
+
+    function hideAlert() {
+        alertEl.hidden = true;
+        alertResolve = null;
+    }
+
+    $('#btn-retry').addEventListener('click', () => { const done = alertResolve; hideAlert(); if (done) done('retry'); });
+    $('#btn-autoplay').addEventListener('click', () => { const done = alertResolve; hideAlert(); if (done) done('autoplay'); });
+
+    async function runLoop(token) {
+        let autoplay = false;
+        await sleep(reducedMotion ? 200 : 900);
+        while (token === loopToken && !state.over) {
+            while (paused && !stepOnce && token === loopToken) await sleep(120);
+            if (token !== loopToken) return;
+
+            const players = state.players;
+            startTimer(state.current);
+            let data;
+            try {
+                data = await api(`/api/games/${state.id}/move`, { autoplay });
+            } catch (error) {
+                if (token !== loopToken) return;
+                stopTimer();
+                $('#callout-main').textContent = `${players[state.current].label} could not move.`;
+                $('#callout-sub').textContent = '';
+                autoplay = (await showAlert(error.message)) === 'autoplay';
+                continue;
+            }
+            if (token !== loopToken) return;
+            autoplay = false;
             stopTimer();
-            gptThinkingEl.classList.add('hidden');
-            claudeThinkingEl.classList.add('hidden');
-            isRunning = false;
-            break;
+
+            const { event } = data;
+            if (event.action === 'play') await flyToDiscard(event.seat, event.card);
+            state = data.game;
+            render();
+            const text = describe(event, players);
+            $('#callout-main').textContent = text.main;
+            $('#callout-sub').textContent = text.sub;
+            addFeedItem(event, players);
+            showLatest(event);
+
+            if (stepOnce) { stepOnce = false; paused = true; updateControls(); }
+            if (!state.over) await sleep(SPEEDS[speed]);
+        }
+        if (token === loopToken && state.over) finishMatch();
+    }
+
+    // ---------- result ----------
+    function finishMatch() {
+        gamesPlayed++;
+        const winner = state.winner;
+        if (winner !== null) scores[winner]++;
+        renderScores();
+        updateControls();
+
+        const card = $('.result-card');
+        const reasons = {
+            emptied_hand: `Out of cards after ${state.turn - 1} turns.`,
+            stalemate: 'Nobody could move, so the smaller hand takes it.',
+            turn_limit: 'Turn limit reached, so the smaller hand takes it.',
+        };
+        if (winner === null) {
+            card.dataset.provider = 'bot';
+            card.dataset.alt = 'false';
+            $('#result-avatar').hidden = true;
+            $('#result-kicker').textContent = 'Draw';
+            $('#result-title').textContent = 'Dead even';
+            $('#result-sub').textContent = 'Both players finished with the same number of cards.';
+        } else {
+            const player = state.players[winner];
+            card.dataset.provider = player.provider;
+            card.dataset.alt = seats[winner].root.dataset.alt;
+            $('#result-avatar').hidden = false;
+            makeAvatar($('#result-avatar'), player.provider);
+            $('#result-kicker').textContent = 'Winner';
+            $('#result-title').textContent = player.label;
+            $('#result-sub').textContent = reasons[state.end_reason] || '';
+            $('#callout-main').textContent = `${player.label} wins.`;
+            $('#callout-sub').textContent = reasons[state.end_reason] || '';
         }
 
-        await sleep(300);
-    }
-}
+        const rows = [
+            ['Cards left', (p) => p.hand.length],
+            ['Cards played', (p) => p.stats.plays],
+            ['Cards drawn', (p) => p.stats.drawn],
+            ['Corrected moves', (p) => p.stats.corrections],
+            ['Avg move time', (p) => (p.stats.moves ? `${(p.stats.time_total / p.stats.moves).toFixed(1)}s` : '–')],
+            ['Total move time', (p) => `${p.stats.time_total.toFixed(1)}s`],
+        ];
+        $('#result-body').replaceChildren(...rows.map(([label, read]) => {
+            const row = el('tr');
+            row.append(el('td', '', label), ...state.players.map((p) => el('td', '', String(read(p)))));
+            return row;
+        }));
 
-function formatCardForDisplay(card) {
-    if (card.type === 'wild') {
-        return card.value === 'wild_draw4' ? 'Wild +4' : 'Wild';
-    } else if (card.type === 'action') {
-        const symbols = { 'skip': 'Skip', 'reverse': 'Reverse', 'draw2': '+2' };
-        return `${card.color.toUpperCase()} ${symbols[card.value] || card.value}`;
-    } else {
-        return `${card.color.toUpperCase()} ${card.value}`;
-    }
-}
-
-function updateUI(state) {
-    // Update turn number
-    turnNumberEl.textContent = state.turn_number;
-
-    // Update card counts
-    gptCardsEl.textContent = state.gpt_cards;
-    claudeCardsEl.textContent = state.claude_cards;
-    deckRemainingEl.textContent = state.deck_remaining;
-
-    // Update hands
-    if (state.gpt_hand) {
-        renderHand(gptHandEl, state.gpt_hand);
-    }
-    if (state.claude_hand) {
-        renderHand(claudeHandEl, state.claude_hand);
+        $('#result').hidden = false;
+        $('#btn-rematch').focus();
     }
 
-    // Update top card
-    if (state.top_card) {
-        updateCardDisplay(state.top_card, state.chosen_color);
-    }
-
-    // Update timing
-    gptLastTimeEl.textContent = state.gpt_last_time + 's';
-    gptTotalTimeEl.textContent = state.gpt_total_time + 's';
-    claudeLastTimeEl.textContent = state.claude_last_time + 's';
-    claudeTotalTimeEl.textContent = state.claude_total_time + 's';
-
-    // Update reasoning
-    if (state.gpt_reasoning) {
-        gptReasoningEl.textContent = state.gpt_reasoning;
-    }
-    if (state.claude_reasoning) {
-        claudeReasoningEl.textContent = state.claude_reasoning;
-    }
-
-    // Update move history table (reversed - newest first)
-    updateStatsTable(state.move_history);
-
-    // Update model display names
-    if (state.gpt_display_name) {
-        gptModelNameEl.textContent = state.gpt_display_name;
-    }
-    if (state.claude_display_name) {
-        claudeModelNameEl.textContent = state.claude_display_name;
-    }
-}
-
-function updateStatsTable(history) {
-    statsBody.innerHTML = '';
-
-    // Reverse the array to show newest first
-    const reversedHistory = [...history].reverse();
-
-    reversedHistory.forEach(move => {
-        const row = document.createElement('tr');
-
-        const playerClass = move.player === 'gpt' ? 'player-gpt' : 'player-claude';
-        const playerName = move.player === 'gpt' ? 'GPT' : 'Claude';
-
-        let cardDisplay = '-';
-        let cardClass = '';
-        if (move.card) {
-            cardDisplay = formatCardForDisplay(move.card);
-            cardClass = `card-${move.card.color === 'wild' ? 'wild' : move.card.color}-text`;
+    // ---------- controls ----------
+    function updateControls() {
+        const over = state && state.over;
+        btnPause.textContent = over ? 'Rematch' : paused ? 'Resume' : 'Pause';
+        btnPause.classList.toggle('primary', Boolean(over || paused));
+        btnPause.classList.toggle('secondary', !(over || paused));
+        btnStep.hidden = over || !paused;
+        for (const button of $('#speed').children) {
+            button.setAttribute('aria-checked', String(button.dataset.speed === speed));
         }
+    }
 
-        const actionText = move.action === 'play' ? '🎴 Play' : '📥 Draw';
+    function togglePause() {
+        if (!state) return;
+        if (state.over) { startGame(); return; }
+        paused = !paused;
+        updateControls();
+    }
 
-        row.innerHTML = `
-            <td>${move.turn}</td>
-            <td>${move.time}</td>
-            <td class="${playerClass}">${playerName}</td>
-            <td>${actionText}</td>
-            <td class="${cardClass}">${cardDisplay}</td>
-            <td>${move.cards_remaining}</td>
-            <td>${move.move_time || 0}s</td>
-        `;
+    const drawerEl = $('#drawer');
+    const btnDetails = $('#btn-details');
 
-        statsBody.appendChild(row);
+    function setDrawer(open) {
+        drawerEl.hidden = !open;
+        btnDetails.setAttribute('aria-expanded', String(open));
+        store.set('uno.details', open);
+        // The table changes width when the drawer opens beside it, so fan the hands again.
+        if (state && !arenaEl.hidden) requestAnimationFrame(() => [0, 1].forEach(layoutHand));
+    }
+
+    btnDetails.addEventListener('click', () => setDrawer(drawerEl.hidden));
+    $('#btn-drawer-close').addEventListener('click', () => { setDrawer(false); btnDetails.focus(); });
+
+    btnPause.addEventListener('click', togglePause);
+    btnStep.addEventListener('click', () => { stepOnce = true; });
+    $('#btn-new').addEventListener('click', showSetup);
+    $('#btn-result-new').addEventListener('click', showSetup);
+    $('#btn-rematch').addEventListener('click', startGame);
+    $('#btn-result-close').addEventListener('click', () => { $('#result').hidden = true; });
+    $('#speed').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-speed]');
+        if (!button) return;
+        speed = button.dataset.speed;
+        store.set('uno.speed', speed);
+        updateControls();
     });
-}
 
-function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
+    document.addEventListener('keydown', (event) => {
+        if (arenaEl.hidden || event.target.closest('input, select, button, summary')) return;
+        if (event.code === 'Space') { event.preventDefault(); togglePause(); }
+        if (event.code === 'KeyD') setDrawer(drawerEl.hidden);
+        if (event.code === 'Escape') setDrawer(false);
+    });
+
+    let resizeHandle = null;
+    window.addEventListener('resize', () => {
+        clearTimeout(resizeHandle);
+        resizeHandle = setTimeout(() => { if (state && !arenaEl.hidden) [0, 1].forEach(layoutHand); }, 120);
+    });
+
+    // ---------- boot ----------
+    (async () => {
+        try {
+            config = await api('/api/config');
+        } catch (error) {
+            const errorEl = $('#setup-error');
+            errorEl.textContent = `Could not load the model list: ${error.message}`;
+            errorEl.hidden = false;
+            return;
+        }
+        if (!SPEEDS[speed]) speed = 'normal';
+        buildSetup();
+        // /?demo starts a House Bot match straight away.
+        if (new URLSearchParams(location.search).has('demo')) {
+            matchup = [{ model: 'house-bot' }, { model: 'house-bot' }];
+            startGame();
+        }
+    })();
+})();
