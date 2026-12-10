@@ -110,6 +110,12 @@
             root: panel,
             roots: [side, panel],
             hand: $(`.hand[data-hand="${index}"]`),
+            plate: $(`[data-plate="${index}"]`),
+            plateAvatar: $(`[data-plate="${index}"] [data-plate-avatar]`),
+            plateName: $(`[data-plate="${index}"] [data-plate-name]`),
+            plateCount: $(`[data-plate="${index}"] [data-plate-count]`),
+            plateThinking: $(`[data-plate="${index}"] [data-plate-thinking]`),
+            plateUno: $(`[data-plate="${index}"] [data-plate-uno]`),
             avatar: $('[data-avatar]', side),
             name: $('[data-name]', side),
             status: $('[data-status]', side),
@@ -285,7 +291,7 @@
         game.players.forEach((player, seat) => {
             const ui = seats[seat];
             const providerName = config.providers.find((p) => p.key === player.provider).name;
-            for (const node of ui.roots) {
+            for (const node of [...ui.roots, ui.plate]) {
                 node.dataset.provider = player.provider;
                 node.dataset.alt = String(sameProvider && seat === 1);
             }
@@ -293,6 +299,8 @@
             ui.panelName.textContent = player.label;
             ui.sub.textContent = player.effort ? `${providerName} · ${capitalize(player.effort)} effort` : providerName;
             makeAvatar(ui.avatar, player.provider);
+            makeAvatar(ui.plateAvatar, player.provider);
+            ui.plateName.textContent = player.label;
             ui.hand.replaceChildren();
             ui.lastMove.replaceChildren('–');
             ui.explain.textContent = 'Waiting for the first move.';
@@ -304,7 +312,7 @@
         $('#feed-empty').hidden = false;
         $('#feed-count').textContent = '0 moves';
         $('#callout-main').textContent = `${game.players[game.current].label} opens.`;
-        $('#callout-sub').textContent = `The first card is ${cardLabel(game.top)}.`;
+        $('#callout-sub').textContent = openingText(game);
         updateControls();
         renderScores();
         render();
@@ -312,6 +320,15 @@
 
         const token = ++loopToken;
         runLoop(token);
+    }
+
+    function openingText(game) {
+        const { opening } = game;
+        const first = `The first card is ${cardLabel(opening.card)}.`;
+        const victim = game.players[opening.seat].label;
+        if (opening.effect === 'skip') return `${first} ${victim} misses the first turn.`;
+        if (opening.effect === 'draw') return `${first} ${victim} draws 2 and misses the first turn.`;
+        return first;
     }
 
     function renderScores() {
@@ -338,7 +355,9 @@
             const cards = `${player.hand.length} card${player.hand.length === 1 ? '' : 's'}`;
             if (state.over) ui.status.textContent = state.winner === seat ? 'Winner' : `${cards} left`;
             else ui.status.textContent = isTurn ? `${cards} · its turn` : cards;
-            for (const node of ui.roots) node.classList.toggle('is-turn', isTurn);
+            for (const node of [...ui.roots, ui.plate]) node.classList.toggle('is-turn', isTurn);
+            ui.plateCount.textContent = cards;
+            ui.plateUno.hidden = player.hand.length !== 1 || state.over;
             layoutHand(seat);
         });
         renderPiles();
@@ -349,7 +368,7 @@
     function showLatest(event) {
         const ui = seats[event.seat];
         if (event.action === 'play') ui.lastMove.replaceChildren(makeChip(event.card));
-        else ui.lastMove.replaceChildren(event.action === 'draw' ? 'Drew a card' : 'Passed');
+        else ui.lastMove.replaceChildren({ draw: 'Drew a card', keep: 'Kept the drawn card' }[event.action] || 'Passed');
         ui.explain.textContent = event.comment || correctionText(event) || 'No explanation given.';
         ui.reasoning.hidden = !event.thinking;
         ui.reasoning.open = false;
@@ -478,24 +497,34 @@
     function describe(event, players) {
         const me = players[event.seat].label;
         const other = players[1 - event.seat].label;
-        if (event.action === 'play') {
-            const parts = [];
-            if (event.chosen_color) parts.push(`Color is now ${event.chosen_color}.`);
-            if (event.effect === 'skip') parts.push(`${other} misses a turn.`);
-            if (event.effect === 'draw') parts.push(`${other} draws ${event.victim_drew} and misses a turn.`);
-            return { main: `${me} played ${cardLabel(event.card)}.`, sub: parts.join(' ') };
+        const parts = [];
+        if (event.uno) parts.push(`${me} calls UNO!`);
+        if (event.uno_penalty.length) parts.push(`${me} forgot to call UNO and draws ${event.uno_penalty.length}.`);
+        if (event.chosen_color) parts.push(`Color is now ${event.chosen_color}.`);
+        if (event.effect === 'skip') parts.push(`${other} misses a turn.`);
+        if (event.effect === 'draw') parts.push(`${other} draws ${event.victim_drew} and misses a turn.`);
+        if (event.reshuffled) parts.push('The discard pile was reshuffled into the draw pile.');
+        const sub = parts.join(' ');
+        if (event.action === 'play') return { main: `${me} played ${cardLabel(event.card)}.`, sub };
+        if (event.action === 'draw') {
+            return { main: `${me} drew a card${event.can_play_drawn ? ' that fits' : ''}.`, sub };
         }
-        if (event.action === 'draw') return { main: `${me} drew a card.`, sub: event.reshuffled ? 'The discard pile was reshuffled into the draw pile.' : '' };
+        if (event.action === 'keep') return { main: `${me} kept the drawn card.`, sub };
         return { main: `${me} passed.`, sub: 'There are no cards left to draw.' };
     }
 
     function correctionText(event) {
+        const notes = [];
+        if (event.retry) notes.push(`First answer was not legal, so it was asked again: ${event.retry}`);
         if (event.correction === 'illegal_card') {
-            return `Asked for ${event.attempted}, which was not a legal play. The table played ${cardLabel(event.card)} instead.`;
+            const fix = event.card ? `played ${cardLabel(event.card)}` : (event.action === 'keep' ? 'kept the drawn card' : 'drew a card');
+            notes.push(`Still asked for ${event.attempted}, which was not legal, so the table ${fix} instead.`);
         }
-        if (event.correction === 'nothing_playable') return `Asked for ${event.attempted} with nothing playable, so it drew instead.`;
-        if (event.correction === 'autoplay') return 'The model call failed, so the table auto-played this turn.';
-        return '';
+        if (event.correction === 'illegal_keep') notes.push('Tried to keep a card without drawing first, so it drew instead.');
+        if (event.correction === 'illegal_draw') notes.push('Tried to draw a second card, so it kept the one it drew.');
+        if (event.correction === 'no_wild_color') notes.push(`Did not choose a color, so the table chose ${event.chosen_color}.`);
+        if (event.correction === 'autoplay') notes.push('The model call failed, so the table auto-played this turn.');
+        return notes.join(' ');
     }
 
     function addFeedItem(event, players) {
@@ -510,9 +539,13 @@
             if (event.chosen_color) body.append(el('span', `chip c-${event.chosen_color}`, `→ ${capitalize(event.chosen_color)}`));
             if (event.effect === 'skip') body.append(el('span', 'tag', 'opponent skipped'));
             if (event.effect === 'draw') body.append(el('span', 'tag', `opponent +${event.victim_drew}`));
+        } else if (event.action === 'draw') {
+            body.append(event.can_play_drawn ? 'Drew a card that fits' : 'Drew a card');
         } else {
-            body.append(event.action === 'draw' ? 'Drew a card' : 'Passed');
+            body.append(event.action === 'keep' ? 'Kept the drawn card' : 'Passed');
         }
+        if (event.uno) body.append(el('span', 'chip chip-uno', 'UNO!'));
+        if (event.uno_penalty.length) body.append(el('span', 'tag', `forgot UNO, +${event.uno_penalty.length}`));
         body.append(el('span', 'tag', `${event.hand_sizes[event.seat]} left`));
         item.append(el('span', 'ev-turn', `#${event.turn}`), el('span', 'ev-who', player.label), body,
             el('span', 'ev-time', seconds(event.elapsed)));
@@ -541,6 +574,8 @@
         const started = performance.now();
         ui.status.hidden = true;
         ui.thinking.hidden = false;
+        ui.plateThinking.hidden = false;
+        ui.plateCount.hidden = true;
         ui.timer.textContent = '0.0s';
         timerHandle = setInterval(() => {
             ui.timer.textContent = seconds((performance.now() - started) / 1000);
@@ -549,7 +584,12 @@
 
     function stopTimer() {
         clearInterval(timerHandle);
-        seats.forEach((ui) => { ui.thinking.hidden = true; ui.status.hidden = false; });
+        seats.forEach((ui) => {
+            ui.thinking.hidden = true;
+            ui.status.hidden = false;
+            ui.plateThinking.hidden = true;
+            ui.plateCount.hidden = false;
+        });
     }
 
     function showAlert(message) {

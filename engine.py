@@ -1,6 +1,17 @@
 """Pure UNO rules engine for a two-player match.
 
 No web or model code lives here, so the rules can be unit-tested on their own.
+
+The rules follow the official two-player game:
+- Match the live color or the value of the top card. Wild can always be played.
+  Wild +4 can only be played when you hold no card of the live color.
+- Skip and Reverse make the opponent miss a turn. +2 and Wild +4 make the
+  opponent draw and miss a turn. There is no stacking.
+- You may draw instead of playing. If the drawn card can be played, you may
+  play it straight away or keep it; either way your turn then ends.
+- Call UNO when you play your second-to-last card, or draw two cards.
+- The opening card's effect applies to the first player. A Wild or Wild +4 is
+  never used as the opening card.
 """
 from __future__ import annotations
 
@@ -14,7 +25,9 @@ COLORS = ("red", "yellow", "green", "blue")
 ACTIONS = ("skip", "reverse", "draw2")
 WILDS = ("wild", "wild_draw4")
 HAND_SIZE = 7
+UNO_PENALTY = 2
 MAX_TURNS = 400
+DECK_SIZE = 108
 
 VALUE_LABELS = {
     "skip": "Skip",
@@ -58,12 +71,16 @@ def card_label(card: dict) -> str:
 
 @dataclass
 class Decision:
-    """What a player wants to do this turn."""
+    """What a player wants to do.
 
-    action: str = "draw"  # "play" or "draw"
+    action is "play", "draw", or "keep" (keep the card just drawn and end the turn).
+    """
+
+    action: str = "draw"
     color: str | None = None
     value: str | None = None
     wild_color: str | None = None
+    say_uno: bool = False
     comment: str = ""
     thinking: str = ""
 
@@ -81,25 +98,40 @@ class Game:
                 "seat": seat,
                 "meta": meta,
                 "hand": [self.deck.pop() for _ in range(HAND_SIZE)],
-                "stats": {"moves": 0, "plays": 0, "drawn": 0, "corrections": 0,
-                          "time_total": 0.0, "time_last": 0.0},
+                "stats": {"moves": 0, "plays": 0, "drawn": 0, "corrections": 0, "retries": 0,
+                          "uno_calls": 0, "uno_penalties": 0, "time_total": 0.0, "time_last": 0.0},
             })
 
-        # Open on a plain number card so the first turn needs no special handling.
-        index = next(i for i in range(len(self.deck) - 1, -1, -1)
-                     if self.deck[i]["type"] == "number")
-        first = self.deck.pop(index)
-        self.discard = [first]
-        self.active_color = first["color"]
-
-        self.current = starter
         self.starter = starter
+        self.current = starter
         self.turn = 1
         self.over = False
         self.winner: int | None = None
         self.end_reason: str | None = None
         self.history: list[dict] = []
+        self.pending: dict | None = None  # a card just drawn that may still be played
         self._passes = 0
+
+        # Turn over the opening card. Wild cards go back into the deck.
+        first = self.deck.pop()
+        while first["type"] == "wild":
+            self.deck.insert(0, first)
+            self.rng.shuffle(self.deck)
+            first = self.deck.pop()
+        self.discard = [first]
+        self.active_color = first["color"]
+
+        # The opening card's effect applies to the first player.
+        self.opening = {"card": first, "seat": starter, "effect": None, "drawn": []}
+        if first["value"] in ("skip", "reverse"):
+            self.opening["effect"] = "skip"
+            self.current = 1 - starter
+        elif first["value"] == "draw2":
+            drawn = [self.deck.pop() for _ in range(2)]
+            self.players[starter]["hand"].extend(drawn)
+            self.players[starter]["stats"]["drawn"] += 2
+            self.opening.update(effect="draw", drawn=drawn)
+            self.current = 1 - starter
 
     # ---- queries ---------------------------------------------------------
 
@@ -107,32 +139,82 @@ class Game:
     def top(self) -> dict:
         return self.discard[-1]
 
-    def is_playable(self, card: dict) -> bool:
-        if card["type"] == "wild":
+    def _legal(self, card: dict, hand: list[dict]) -> bool:
+        if card["value"] == "wild":
             return True
+        if card["value"] == "wild_draw4":
+            return not any(c["type"] != "wild" and c["color"] == self.active_color for c in hand)
         return card["color"] == self.active_color or card["value"] == self.top["value"]
 
     def playable(self, seat: int) -> list[dict]:
-        return [c for c in self.players[seat]["hand"] if self.is_playable(c)]
+        """The cards this player may play right now."""
+        hand = self.players[seat]["hand"]
+        if self.pending is not None and seat == self.current:
+            candidates = [c for c in hand if c["id"] == self.pending["id"]]
+        else:
+            candidates = hand
+        return [c for c in candidates if self._legal(c, hand)]
+
+    def unseen_counts(self, seat: int) -> dict[str, int]:
+        """Per color, how many cards this player cannot see (draw pile plus opponent's hand)."""
+        visible = self.players[seat]["hand"] + self.discard
+        counts = Counter(c["color"] for c in build_deck())
+        counts.subtract(Counter(c["color"] for c in visible))
+        return {color: counts[color] for color in (*COLORS, "wild")}
 
     def view(self, seat: int) -> dict:
         """Everything a player is allowed to know on their turn."""
         me, opponent = self.players[seat], self.players[1 - seat]
         return {
+            "seat": seat,
             "name": me["meta"]["label"],
             "opponent_name": opponent["meta"]["label"],
+            "turn": self.turn,
             "hand": list(me["hand"]),
             "playable": self.playable(seat),
+            "pending": self.pending if seat == self.current else None,
             "top": self.top,
             "active_color": self.active_color,
             "opponent_cards": len(opponent["hand"]),
             "deck_count": len(self.deck),
-            "recent": [
-                {"mine": e["seat"] == seat, "action": e["action"], "card": e["card"],
-                 "chosen_color": e["chosen_color"], "effect": e["effect"]}
-                for e in self.history[-8:]
-            ],
+            "discard_count": len(self.discard),
+            "unseen": self.unseen_counts(seat),
+            "opening": self.opening,
+            "history": self.history,
         }
+
+    def problem(self, decision: Decision) -> str | None:
+        """Why this decision is not a legal move, in words a player can act on, or None."""
+        seat = self.current
+        hand = self.players[seat]["hand"]
+        if self.pending is not None:
+            drawn = card_label(self.pending)
+            if decision.action == "keep":
+                return None
+            if decision.action == "draw":
+                return f"You already drew this turn. Play the {drawn} you drew, or keep it."
+            if self._match(self.playable(seat), decision) is None:
+                return f"Right after drawing, the only card you may play is the {drawn} you drew. Play it or keep it."
+        elif decision.action == "keep":
+            return "You can only keep a card right after drawing it. Play a legal card or draw."
+        elif decision.action == "play":
+            if self._match(self.playable(seat), decision) is None:
+                return self._why_illegal(decision, hand)
+        if decision.action == "play" and decision.value in WILDS and decision.wild_color not in COLORS:
+            return "You played a wild card without choosing the next color. Set wild_color."
+        return None
+
+    def _why_illegal(self, decision: Decision, hand: list[dict]) -> str:
+        attempt = self._describe_attempt(decision)
+        held = [c for c in hand if c["value"] == decision.value
+                and (c["type"] == "wild" or c["color"] == decision.color)]
+        if not held:
+            return f"You do not hold a {attempt}. Choose a card from your hand."
+        if decision.value == "wild_draw4":
+            return (f"Wild +4 may only be played when you hold no {self.active_color} card, "
+                    f"and you do. Play another card or draw.")
+        return (f"{attempt} does not match the live color ({self.active_color}) or the top card "
+                f"({card_label(self.top)}). Play a legal card or draw.")
 
     # ---- built-in strategy (House Bot and the fallback for bad moves) ----
 
@@ -140,6 +222,8 @@ class Game:
         hand = self.players[seat]["hand"]
         options = self.playable(seat)
         if not options:
+            if self.pending is not None:
+                return Decision("keep", comment="That card does not fit, so I keep it.")
             return Decision("draw", comment="Nothing fits, so I draw.")
 
         opponent_cards = len(self.players[1 - seat]["hand"])
@@ -168,7 +252,8 @@ class Game:
             comment = f"You're getting close, so here's a {VALUE_LABELS[card['value']]}."
         elif color_counts[card["color"]] > 1:
             comment = f"Staying on {card['color']} while I still hold more of it."
-        return Decision("play", card["color"], card["value"], wild_color, comment)
+        return Decision("play", card["color"], card["value"], wild_color,
+                        say_uno=len(hand) == 2, comment=comment)
 
     def _best_color(self, hand: list[dict], exclude: dict | None = None) -> str:
         counts = Counter(c["color"] for c in hand if c["type"] != "wild" and c is not exclude)
@@ -176,7 +261,7 @@ class Game:
             return counts.most_common(1)[0][0]
         return self.rng.choice(COLORS)
 
-    # ---- applying a turn -------------------------------------------------
+    # ---- applying a move -------------------------------------------------
 
     def apply(self, decision: Decision, elapsed: float = 0.0, note: str | None = None) -> dict:
         """Resolve the current player's decision and return the event describing it."""
@@ -187,62 +272,60 @@ class Game:
         me, opponent = self.players[seat], self.players[1 - seat]
         hand = me["hand"]
         options = self.playable(seat)
-
-        correction = note
-        attempted = None
-        card = None
-        wild_color = decision.wild_color
-
-        if decision.action == "play":
-            card = self._match(options, decision)
-            if card is None:
-                attempted = self._describe_attempt(decision)
-                correction = correction or ("illegal_card" if options else "nothing_playable")
-                fallback = self.auto_decision(seat)
-                wild_color = fallback.wild_color
-                card = self._match(options, fallback) if fallback.action == "play" else None
+        pending = self.pending
 
         event = {
             "turn": self.turn, "seat": seat, "action": None, "card": None,
-            "chosen_color": None, "effect": None, "drew": 0, "victim_drew": 0,
-            "reshuffled": False, "correction": correction, "attempted": attempted,
+            "chosen_color": None, "effect": None, "drew": 0, "drawn_card": None,
+            "can_play_drawn": False, "victim_drew": 0, "victim_cards": [],
+            "uno": False, "uno_penalty": [], "reshuffled": False,
+            "correction": note, "attempted": None, "retry": None,
             "comment": (decision.comment or "").strip()[:400],
             "thinking": (decision.thinking or "").strip()[:6000],
             "elapsed": round(elapsed, 2), "at": time.strftime("%H:%M:%S"),
         }
-        extra_turn = False
 
-        if card is not None:
-            hand.remove(card)
-            self.discard.append(card)
-            event["action"], event["card"] = "play", card
-            me["stats"]["plays"] += 1
-            self._passes = 0
-            if card["type"] == "wild":
-                if wild_color not in COLORS:
-                    wild_color = self._best_color(hand)
-                self.active_color = wild_color
-                event["chosen_color"] = wild_color
-            else:
-                self.active_color = card["color"]
+        # Decide what actually happens, correcting anything illegal.
+        action = decision.action
+        card = None
+        wild_color = decision.wild_color
+        if action == "play":
+            card = self._match(options, decision)
+            if card is None:
+                event["attempted"] = self._describe_attempt(decision)
+                event["correction"] = event["correction"] or "illegal_card"
+                fallback = self.auto_decision(seat)
+                action, wild_color = fallback.action, fallback.wild_color
+                card = self._match(options, fallback) if action == "play" else None
+                if action != "play" and pending is None:
+                    action = "draw"
+        elif action == "keep" and pending is None:
+            event["correction"] = event["correction"] or "illegal_keep"
+            action = "draw"
+        elif action == "draw" and pending is not None:
+            event["correction"] = event["correction"] or "illegal_draw"
+            action = "keep"
 
-            if not hand:
-                self.over, self.winner, self.end_reason = True, seat, "emptied_hand"
-            elif card["value"] in ("skip", "reverse"):
-                event["effect"], extra_turn = "skip", True
-            elif card["value"] in ("draw2", "wild_draw4"):
-                count = 2 if card["value"] == "draw2" else 4
-                drawn = self._draw(count, event)
-                opponent["hand"].extend(drawn)
-                opponent["stats"]["drawn"] += len(drawn)
-                event["effect"], event["victim_drew"], extra_turn = "draw", len(drawn), True
+        self.pending = None
+        turn_over = True
+
+        if action == "play" and card is not None:
+            turn_over = self._play(seat, card, wild_color, decision.say_uno, event)
+        elif action == "keep":
+            event["action"] = "keep"
+            event["card"] = pending
         else:
             drawn = self._draw(1, event)
             if drawn:
                 hand.extend(drawn)
                 me["stats"]["drawn"] += 1
-                event["action"], event["drew"] = "draw", 1
+                event["action"], event["drew"], event["drawn_card"] = "draw", 1, drawn[0]
                 self._passes = 0
+                if self._legal(drawn[0], hand):
+                    # The player may still play the card they just drew.
+                    self.pending = drawn[0]
+                    event["can_play_drawn"] = True
+                    turn_over = False
             else:
                 event["action"] = "pass"
                 self._passes += 1
@@ -251,7 +334,7 @@ class Game:
         stats["moves"] += 1
         stats["time_last"] = round(elapsed, 2)
         stats["time_total"] = round(stats["time_total"] + elapsed, 2)
-        if correction:
+        if event["correction"]:
             stats["corrections"] += 1
 
         if not self.over:
@@ -260,13 +343,59 @@ class Game:
             elif self.turn >= MAX_TURNS:
                 self._end_on_count("turn_limit")
 
-        if not self.over and not extra_turn:
-            self.current = 1 - seat
-        self.turn += 1
+        if self.over:
+            self.pending = None
+        elif turn_over:
+            if event["effect"] is None:
+                self.current = 1 - seat
+            self.turn += 1
 
         event["hand_sizes"] = [len(p["hand"]) for p in self.players]
         self.history.append(event)
         return event
+
+    def _play(self, seat: int, card: dict, wild_color: str | None, say_uno: bool, event: dict) -> bool:
+        me, opponent = self.players[seat], self.players[1 - seat]
+        hand = me["hand"]
+        hand.remove(card)
+        self.discard.append(card)
+        event["action"], event["card"] = "play", card
+        me["stats"]["plays"] += 1
+        self._passes = 0
+
+        if card["type"] == "wild":
+            if wild_color not in COLORS:
+                wild_color = self._best_color(hand)
+                event["correction"] = event["correction"] or "no_wild_color"
+            self.active_color = wild_color
+            event["chosen_color"] = wild_color
+        else:
+            self.active_color = card["color"]
+
+        if not hand:
+            self.over, self.winner, self.end_reason = True, seat, "emptied_hand"
+            return True
+
+        # UNO: a player down to one card must have called it, or draws two.
+        if len(hand) == 1:
+            if say_uno:
+                event["uno"] = True
+                me["stats"]["uno_calls"] += 1
+            else:
+                penalty = self._draw(UNO_PENALTY, event)
+                hand.extend(penalty)
+                me["stats"]["drawn"] += len(penalty)
+                me["stats"]["uno_penalties"] += 1
+                event["uno_penalty"] = penalty
+
+        if card["value"] in ("skip", "reverse"):
+            event["effect"] = "skip"
+        elif card["value"] in ("draw2", "wild_draw4"):
+            drawn = self._draw(2 if card["value"] == "draw2" else 4, event)
+            opponent["hand"].extend(drawn)
+            opponent["stats"]["drawn"] += len(drawn)
+            event["effect"], event["victim_drew"], event["victim_cards"] = "draw", len(drawn), drawn
+        return True
 
     def _match(self, options: list[dict], decision: Decision) -> dict | None:
         value = decision.value
@@ -315,6 +444,8 @@ class Game:
             "end_reason": self.end_reason,
             "active_color": self.active_color,
             "top": self.top,
+            "opening": self.opening,
+            "pending": self.pending,
             "discard_tail": self.discard[-5:],
             "deck_count": len(self.deck),
             "players": [

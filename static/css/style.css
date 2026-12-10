@@ -1593,3 +1593,126 @@ select:active {
         transition-duration: .01ms !important;
     }
 }
+
+/* ---------- Nameplates: each player stands at their side of the table ---------- */
+.scene {
+    --tilt: 30deg;
+}
+
+.surface {
+    transform: rotateX(var(--tilt)) scale(.9);
+}
+
+.seat-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    transform-style: preserve-3d;
+}
+
+/* The plate is tilted back up so it stands upright on the felt and faces the viewer. */
+.plate {
+    --p: var(--p-bot);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: clamp(150px, 19cqw, 210px);
+    padding: 8px 14px 8px 8px;
+    border-radius: 22px;
+    background: rgb(255 255 255 / 88%);
+    box-shadow: 0 1px 0 rgb(255 255 255 / 60%) inset, 0 10px 18px -8px rgb(0 0 0 / 45%);
+    color: var(--ink);
+    transform: rotateX(calc(var(--tilt) * -1));
+    transform-origin: 50% 100%;
+    transition: box-shadow .3s, transform .5s var(--spring);
+}
+
+.plate.is-turn {
+    box-shadow: 0 0 0 3px var(--p), 0 0 0 8px color-mix(in srgb, var(--p) 30%, transparent), 0 12px 22px -8px rgb(0 0 0 / 50%);
+    transform: rotateX(calc(var(--tilt) * -1)) scale(1.05);
+}
+
+.plate-avatar {
+    width: 46px;
+    height: 46px;
+}
+
+.plate-text {
+    display: grid;
+    min-width: 0;
+}
+
+.plate-name {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+    color: var(--p);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.plate-sub {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.plate-thinking {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+    color: var(--p);
+}
+
+.plate-uno,
+.chip-uno {
+    padding: 2px 7px;
+    border-radius: 980px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .04em;
+    color: #fff;
+    background: var(--c-red);
+}
+
+@media (max-width: 640px) {
+    .scene {
+        --tilt: 22deg;
+    }
+
+    .seat-row {
+        grid-template-columns: 1fr;
+        justify-items: start;
+        gap: 2px;
+    }
+
+    .seat-row .hand {
+        justify-self: stretch;
+    }
+
+    .plate {
+        width: auto;
+        padding: 4px 10px 4px 4px;
+        gap: 6px;
+    }
+
+    .plate-avatar {
+        width: 28px;
+        height: 28px;
+    }
+
+    .plate-name {
+        font-size: 12px;
+    }
+
+    .plate-sub {
+        font-size: 11px;
+    }
+}

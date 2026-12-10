@@ -48,20 +48,32 @@ The setup screen offers these, and any other model ID can be typed in with "Othe
 
 | Provider | Models |
 | --- | --- |
-| OpenAI | GPT-6 Sol, **GPT-6 Luna** (default), GPT-5.6 Luna, GPT-5.2 |
+| OpenAI | GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, **GPT-6 Luna** (default) |
 | Anthropic | Claude Fable 5.2, Claude Opus 5.5, Claude Sonnet 5.5, **Claude Haiku 5.5** (default) |
 
 The small models are the defaults because a full game takes dozens of calls per player. Each player also has a thinking-effort setting (low, medium or high); low is the default.
 
-## House rules
+## Rules
 
-- Two players, seven cards each. The first card turned over is always a number card.
-- Play a card that matches the live color or the value of the top card. Wilds always play.
-- Skip and Reverse both give the player another turn. +2 and Wild +4 make the opponent draw and miss a turn.
-- A player who draws takes one card and the turn passes. Drawing by choice is allowed.
-- If a model asks for a card it cannot legally play, the table plays a legal card for it and marks the move as corrected. Corrected moves are counted in the end-of-game stats.
-- If a model call fails, the game stops on that turn and lets you retry or auto-play it.
-- The game ends when a hand is empty. If nobody can move, or after 400 turns, the smaller hand wins.
+The table plays the official two-player rules:
+
+- Each player gets seven cards. If the opening card is a Skip, Reverse or +2, its effect applies to the first player. A Wild is never used as the opening card.
+- Play a card that matches the live color or the value of the top card. Wild can always be played. Wild +4 may only be played when you hold no card of the live color.
+- Skip and Reverse make the opponent miss a turn. +2 and Wild +4 make the opponent draw and miss a turn. They do not stack.
+- Instead of playing, a player may draw one card. If it can be played, they may play it at once or keep it; either way the turn then ends.
+- A player who plays their second-to-last card must call UNO, or draws two cards as a penalty.
+- The discard pile is reshuffled into the draw pile when it runs out.
+- The first player out of cards wins. If nobody can move, or after 400 turns, the smaller hand wins.
+
+## What each model sees
+
+On every turn a model receives:
+
+- The whole game so far, from its own point of view: every move by both players, the colors chosen, the cards it drew itself, and its own earlier notes. Its opponent's hand and the cards its opponent drew stay hidden, as at a real table.
+- Its hand, the top card, the live color, its opponent's card count, and the size of the draw and discard piles.
+- How many cards of each color it cannot see, and the exact moves that are legal right now.
+
+If a model gives an illegal answer, it is told what was wrong and asked once more, as a human player would be. If the second answer is also illegal, the table plays a legal move for it and marks the move as corrected.
 
 ## Project layout
 

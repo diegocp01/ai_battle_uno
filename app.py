@@ -95,7 +95,7 @@ def move(game_id: str):
             return jsonify({"error": "The game is over."}), 409
         seat = game.current
         started = time.perf_counter()
-        note = None
+        note = problem = None
         if data.get("autoplay"):
             # The person watching chose to skip a failing model call for this turn.
             decision, note = game.auto_decision(seat), "autoplay"
@@ -104,7 +104,17 @@ def move(game_id: str):
                 decision = choose_move(game, seat)
             except ProviderError as error:
                 return jsonify({"error": str(error), "seat": seat}), 502
+            # An illegal answer gets one second try, told what was wrong, as a human
+            # player would be. If that fails too, the engine plays a legal move instead.
+            problem = game.problem(decision)
+            if problem and game.players[seat]["meta"]["provider"] != "bot":
+                game.players[seat]["stats"]["retries"] += 1
+                try:
+                    decision = choose_move(game, seat, feedback=problem)
+                except ProviderError:
+                    pass
         event = game.apply(decision, time.perf_counter() - started, note)
+        event["retry"] = problem
         return jsonify({"event": event, "game": game.public_state(with_history=False)})
     finally:
         lock.release()
