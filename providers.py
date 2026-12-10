@@ -68,66 +68,120 @@ def resolve_player(choice: dict) -> dict:
 
 SYSTEM_PROMPT = """You are playing a two-player game of UNO against another AI, and you want to win.
 
-Rules in this match:
-- You may play a card that matches the active color or the value of the top card. Wild cards can always be played.
+Rules in this match (the official two-player rules):
+- Play a card that matches the live color or the value of the top card. Wild can always be played.
+- Wild +4 may only be played when you hold no card of the live color.
 - Skip and Reverse both make your opponent miss their turn, so you play again.
-- +2 makes your opponent draw two cards and miss their turn. Wild +4 does the same with four cards.
-- When you play Wild or Wild +4 you choose the next active color.
-- If you draw, you take one card and your turn ends. You may draw even when you could play.
+- +2 makes your opponent draw two cards and miss their turn. Wild +4 does the same with four cards. These do not stack.
+- When you play Wild or Wild +4 you choose the next live color.
+- Instead of playing you may draw one card. If the card you drew can be played, you may play it at once or keep it; either way your turn then ends.
+- When you play your second-to-last card you must call UNO (say_uno: true). If you forget, you draw two cards as a penalty.
 - The first player to empty their hand wins.
 
-Each turn you are shown your hand and which of your cards are legal to play right now. Choose only from the legal cards, or draw.
+Each turn you get the whole game so far, your hand, and the moves that are legal right now. Only your own hand is shown to you; your opponent's cards are hidden, as in a real game. Track what has been played to judge what your opponent may hold.
 
 Answer with these fields:
-- action: "play" or "draw".
-- card_color and card_value: the card you play, exactly as listed. Use "wild" as the color for Wild and Wild +4. Use "none" for both when you draw.
-- wild_color: the color you choose when you play Wild or Wild +4, otherwise "none".
-- comment: one short sentence, in first person, on why you made this move. It is shown to spectators."""
+- action: "play" a card, "draw" a card, or "keep" (only right after drawing, to keep the drawn card and end your turn).
+- card_color and card_value: the card you play, exactly as listed. Use "wild" as the color for Wild and Wild +4. Use "none" for both when you draw or keep.
+- wild_color: the next live color when you play Wild or Wild +4, otherwise "none".
+- say_uno: true when this play leaves you with one card, otherwise false.
+- comment: one short sentence, in first person, on why you made this move. It is shown to spectators and to you on later turns."""
 
 
 def _card_line(card: dict) -> str:
     return f'- {card_label(card)}  (card_color="{card["color"]}", card_value="{card["value"]}")'
 
 
-def build_prompt(view: dict) -> str:
+def _cards(cards: list[dict]) -> str:
+    return ", ".join(card_label(c) for c in cards)
+
+
+def _history_line(event: dict, seat: int) -> str:
+    """One past move, from this player's point of view. The opponent's hidden cards stay hidden."""
+    mine = event["seat"] == seat
+    who = "You" if mine else "Opponent"
+    other = "your opponent" if mine else "you"
+    action = event["action"]
+    if action == "play":
+        text = f"{who} played {card_label(event['card'])}"
+        if event["chosen_color"]:
+            text += f" and chose {event['chosen_color']}"
+        if event["uno"]:
+            text += " and called UNO"
+        if event["uno_penalty"]:
+            drawn = f" ({_cards(event['uno_penalty'])})" if mine else ""
+            text += f", forgot to call UNO and drew {len(event['uno_penalty'])} as a penalty{drawn}"
+        if event["effect"] == "skip":
+            text += f"; {other} missed a turn"
+        elif event["effect"] == "draw":
+            drawn = f" ({_cards(event['victim_cards'])})" if not mine else ""
+            text += f"; {other} drew {event['victim_drew']}{drawn} and missed a turn"
+    elif action == "draw":
+        text = f"{who} drew a card"
+        if mine and event["drawn_card"]:
+            text = f"You drew {card_label(event['drawn_card'])}"
+        if event["can_play_drawn"]:
+            text += " that could be played"
+    elif action == "keep":
+        text = f"{who} kept the drawn card" + (f" ({card_label(event['card'])})" if mine and event["card"] else "")
+    else:
+        text = f"{who} passed (no cards left to draw)"
+    if event["reshuffled"]:
+        text += "; the discard pile was reshuffled into the draw pile"
+    line = f"Turn {event['turn']}. {text}."
+    if mine and event["comment"]:
+        line += f' Your note: "{event["comment"]}"'
+    return line
+
+
+def build_prompt(view: dict, feedback: str | None = None) -> str:
+    seat = view["seat"]
+    opening = view["opening"]
+    first = card_label(opening["card"])
+    if opening["effect"] == "skip":
+        starter = "you" if opening["seat"] == seat else "your opponent"
+        first += f"; it made {starter} miss the first turn"
+    elif opening["effect"] == "draw":
+        if opening["seat"] == seat:
+            first += f"; you drew {_cards(opening['drawn'])} and missed the first turn"
+        else:
+            first += "; your opponent drew 2 and missed the first turn"
+    log = "\n".join(_history_line(e, seat) for e in view["history"]) or "(no moves yet)"
+
     top = card_label(view["top"])
     if view["top"]["type"] == "wild":
-        top += f" (active color: {view['active_color']})"
+        top += f" (the live color chosen for it is {view['active_color']})"
+    opponent = f"{view['opponent_cards']} cards"
+    if view["opponent_cards"] == 1:
+        opponent = "1 card. They are one card away from winning"
+    unseen = ", ".join(f"{n} {color}" for color, n in view["unseen"].items())
 
-    if view["playable"]:
-        legal = "\n".join(_card_line(c) for c in view["playable"])
+    if view["pending"]:
+        drawn = card_label(view["pending"])
+        options = (f"You just drew {drawn}, and it can be played.\n"
+                   f"{_card_line(view['pending'])}\n"
+                   f'Play it now (action "play"), or keep it and end your turn (action "keep").')
+    elif view["playable"]:
+        options = ("Cards you may play:\n" + "\n".join(_card_line(c) for c in view["playable"])
+                   + '\nOr draw a card instead (action "draw").')
     else:
-        legal = "(none: you have to draw)"
+        options = 'None of your cards can be played, so you must draw (action "draw").'
 
-    lines = []
-    for move in view["recent"]:
-        who = "You" if move["mine"] else "Opponent"
-        if move["action"] == "play":
-            text = f"{who} played {card_label(move['card'])}"
-            if move["chosen_color"]:
-                text += f" and chose {move['chosen_color']}"
-        elif move["action"] == "draw":
-            text = f"{who} drew a card"
-        else:
-            text = f"{who} passed (no cards left to draw)"
-        lines.append("- " + text)
-    recent = "\n".join(lines) or "(no moves yet, you open the game)"
-
-    return f"""Top card: {top}
-Active color: {view['active_color']}
-
-Your hand ({len(view['hand'])} cards):
-{chr(10).join(_card_line(c) for c in view['hand'])}
-
-Legal cards right now:
-{legal}
-
-Your opponent holds {view['opponent_cards']} cards. The draw pile has {view['deck_count']} cards.
-
-Most recent moves, oldest first:
-{recent}
-
-Your move."""
+    sections = [
+        f"You are {view['name']}. Your opponent is {view['opponent_name']}.",
+        f"Opening card: {first}.",
+        f"Game so far, oldest first:\n{log}",
+        f"Now it is turn {view['turn']}, and it is your move.",
+        f"Top card: {top}\nLive color: {view['active_color']}",
+        f"Your hand ({len(view['hand'])} cards):\n" + "\n".join(_card_line(c) for c in view["hand"]),
+        f"Your opponent holds {opponent}.\n"
+        f"Draw pile: {view['deck_count']} cards. Discard pile: {view['discard_count']} cards.\n"
+        f"Cards you cannot see (in the draw pile or your opponent's hand): {unseen}.",
+        options,
+    ]
+    if feedback:
+        sections.append(f"Your previous answer this turn was not a legal move: {feedback} Answer again.")
+    return "\n\n".join(sections)
 
 
 # ---- structured answer ---------------------------------------------------
@@ -136,24 +190,26 @@ CARD_VALUES = tuple(str(n) for n in range(10)) + tuple(VALUE_LABELS)
 
 
 class Move(BaseModel):
-    action: Literal["play", "draw"]
+    action: Literal["play", "draw", "keep"]
     card_color: Literal["red", "yellow", "green", "blue", "wild", "none"]
     card_value: Literal["0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
                         "skip", "reverse", "draw2", "wild", "wild_draw4", "none"]
     wild_color: Literal["red", "yellow", "green", "blue", "none"]
+    say_uno: bool
     comment: str
 
 
 MOVE_SCHEMA = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["play", "draw"]},
+        "action": {"type": "string", "enum": ["play", "draw", "keep"]},
         "card_color": {"type": "string", "enum": [*COLORS, "wild", "none"]},
         "card_value": {"type": "string", "enum": [*CARD_VALUES, "none"]},
         "wild_color": {"type": "string", "enum": [*COLORS, "none"]},
+        "say_uno": {"type": "boolean"},
         "comment": {"type": "string"},
     },
-    "required": ["action", "card_color", "card_value", "wild_color", "comment"],
+    "required": ["action", "card_color", "card_value", "wild_color", "say_uno", "comment"],
     "additionalProperties": False,
 }
 
@@ -163,7 +219,7 @@ def _to_decision(move: Move, thinking: str) -> Decision:
         return None if value == "none" else value
 
     return Decision(move.action, clean(move.card_color), clean(move.card_value),
-                    clean(move.wild_color), move.comment, thinking)
+                    clean(move.wild_color), move.say_uno, move.comment, thinking)
 
 
 # ---- OpenAI --------------------------------------------------------------
@@ -280,12 +336,13 @@ def _anthropic_move(player: dict, prompt: str) -> Decision:
 
 # ---- entry point ---------------------------------------------------------
 
-def choose_move(game: Game, seat: int) -> Decision:
+def choose_move(game: Game, seat: int, feedback: str | None = None) -> Decision:
+    """Ask the player in this seat for a decision. feedback explains why their last answer was illegal."""
     player = game.players[seat]["meta"]
     if player["provider"] == "bot":
         time.sleep(random.uniform(0.35, 0.8))  # a beat so the table is watchable
         return game.auto_decision(seat)
-    prompt = build_prompt(game.view(seat))
+    prompt = build_prompt(game.view(seat), feedback)
     if player["provider"] == "openai":
         return _openai_move(player, prompt)
     return _anthropic_move(player, prompt)
