@@ -1,5 +1,5 @@
-openai
-pydantic
-python-dotenv
-anthropic
-flask
+flask>=3.0
+python-dotenv>=1.0
+pydantic>=2.7
+openai>=2.0
+anthropic>=1.0
