@@ -154,6 +154,7 @@
     let speed = store.get('uno.speed', 'normal');
     let timerHandle = null;
     let alertResolve = null;
+    let logFile = null;
 
     // ---------- setup screen ----------
     const corners = $$('.corner').map((root) => ({
@@ -280,6 +281,7 @@
     // ---------- arena rendering ----------
     function beginMatch(game) {
         state = game;
+        logFile = game.log_file;
         paused = false;
         stepOnce = false;
         setupEl.hidden = true;
@@ -370,9 +372,9 @@
         if (event.action === 'play') ui.lastMove.replaceChildren(makeChip(event.card));
         else ui.lastMove.replaceChildren({ draw: 'Drew a card', keep: 'Kept the drawn card' }[event.action] || 'Passed');
         ui.explain.textContent = event.comment || correctionText(event) || 'No explanation given.';
-        ui.reasoning.hidden = !event.thinking;
+        ui.reasoning.hidden = !(event.reasoning || event.thinking);
         ui.reasoning.open = false;
-        $('pre', ui.reasoning).textContent = event.thinking;
+        $('pre', ui.reasoning).textContent = reasoningText(event);
     }
 
     function renderPiles() {
@@ -513,6 +515,14 @@
         return { main: `${me} passed.`, sub: 'There are no cards left to draw.' };
     }
 
+    // The reasoning the model wrote in its answer, then the summary its API returned, if any.
+    function reasoningText(event) {
+        const parts = [];
+        if (event.reasoning) parts.push(event.reasoning);
+        if (event.thinking) parts.push(`Reasoning summary from the API:\n${event.thinking}`);
+        return parts.join('\n\n');
+    }
+
     function correctionText(event) {
         const notes = [];
         if (event.retry) notes.push(`First answer was not legal, so it was asked again: ${event.retry}`);
@@ -554,9 +564,9 @@
         if (event.comment) more.append(el('p', 'ev-comment', event.comment));
         const note = correctionText(event);
         if (note) more.append(el('p', 'ev-note', note));
-        if (event.thinking) {
+        if (event.reasoning || event.thinking) {
             const details = el('details');
-            details.append(el('summary', '', 'Reasoning summary'), el('pre', '', event.thinking));
+            details.append(el('summary', '', 'Reasoning'), el('pre', '', reasoningText(event)));
             more.append(details);
         }
         if (more.children.length) item.append(more);
@@ -632,7 +642,7 @@
 
             const { event } = data;
             if (event.action === 'play') await flyToDiscard(event.seat, event.card);
-            state = data.game;
+            state = { ...data.game, log_file: logFile };
             render();
             const text = describe(event, players);
             $('#callout-main').textContent = text.main;
@@ -694,6 +704,7 @@
             return row;
         }));
 
+        $('#result-log').textContent = state.log_file ? `Full log: ${state.log_file}` : '';
         $('#result').hidden = false;
         $('#btn-rematch').focus();
     }

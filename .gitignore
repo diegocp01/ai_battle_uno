@@ -15,3 +15,6 @@ __pycache__/
 .vscode/
 # local tooling
 .claude/
+
+# game logs (one file per game)
+logs/

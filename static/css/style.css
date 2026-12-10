@@ -1716,3 +1716,10 @@ select:active {
         font-size: 11px;
     }
 }
+
+.result-log {
+    margin-top: 6px;
+    font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}

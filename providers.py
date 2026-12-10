@@ -81,6 +81,7 @@ Rules in this match (the official two-player rules):
 Each turn you get the whole game so far, your hand, and the moves that are legal right now. Only your own hand is shown to you; your opponent's cards are hidden, as in a real game. Track what has been played to judge what your opponent may hold.
 
 Answer with these fields:
+- reasoning: think the move through before choosing: what the live color and top card allow, what the game so far suggests about your opponent's hand, and which play gives you the best chances. A few sentences.
 - action: "play" a card, "draw" a card, or "keep" (only right after drawing, to keep the drawn card and end your turn).
 - card_color and card_value: the card you play, exactly as listed. Use "wild" as the color for Wild and Wild +4. Use "none" for both when you draw or keep.
 - wild_color: the next live color when you play Wild or Wild +4, otherwise "none".
@@ -190,6 +191,7 @@ CARD_VALUES = tuple(str(n) for n in range(10)) + tuple(VALUE_LABELS)
 
 
 class Move(BaseModel):
+    reasoning: str
     action: Literal["play", "draw", "keep"]
     card_color: Literal["red", "yellow", "green", "blue", "wild", "none"]
     card_value: Literal["0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
@@ -202,6 +204,7 @@ class Move(BaseModel):
 MOVE_SCHEMA = {
     "type": "object",
     "properties": {
+        "reasoning": {"type": "string"},
         "action": {"type": "string", "enum": ["play", "draw", "keep"]},
         "card_color": {"type": "string", "enum": [*COLORS, "wild", "none"]},
         "card_value": {"type": "string", "enum": [*CARD_VALUES, "none"]},
@@ -209,7 +212,7 @@ MOVE_SCHEMA = {
         "say_uno": {"type": "boolean"},
         "comment": {"type": "string"},
     },
-    "required": ["action", "card_color", "card_value", "wild_color", "say_uno", "comment"],
+    "required": ["reasoning", "action", "card_color", "card_value", "wild_color", "say_uno", "comment"],
     "additionalProperties": False,
 }
 
@@ -219,7 +222,7 @@ def _to_decision(move: Move, thinking: str) -> Decision:
         return None if value == "none" else value
 
     return Decision(move.action, clean(move.card_color), clean(move.card_value),
-                    clean(move.wild_color), move.say_uno, move.comment, thinking)
+                    clean(move.wild_color), move.say_uno, move.comment, thinking, move.reasoning)
 
 
 # ---- OpenAI --------------------------------------------------------------
@@ -230,7 +233,7 @@ def _openai_client():
     return OpenAI()
 
 
-def _openai_move(player: dict, prompt: str) -> Decision:
+def _openai_move(player: dict, prompt: str, record: dict) -> Decision:
     import openai
 
     if not os.getenv("OPENAI_API_KEY"):
@@ -243,6 +246,7 @@ def _openai_move(player: dict, prompt: str) -> Decision:
         "text_format": Move,
         "reasoning": {"effort": player["effort"], "summary": "auto"},
     }
+    record["request"] = {**request, "text_format": "Move (the schema in game_start.move_schema)"}
     try:
         try:
             response = _openai_client().responses.parse(**request)
@@ -250,7 +254,9 @@ def _openai_move(player: dict, prompt: str) -> Decision:
             # Reasoning summaries are not enabled for every account or model.
             if "summary" not in str(error).lower():
                 raise
+            record["note"] = f"Retried without reasoning summaries: {error}"
             request["reasoning"] = {"effort": player["effort"]}
+            record["request"]["reasoning"] = request["reasoning"]
             response = _openai_client().responses.parse(**request)
     except openai.AuthenticationError:
         raise ProviderError("OpenAI rejected the API key. Check OPENAI_API_KEY.") from None
@@ -263,6 +269,11 @@ def _openai_move(player: dict, prompt: str) -> Decision:
     except openai.APIStatusError as error:
         raise ProviderError(f"OpenAI error {error.status_code}: {error.message}") from None
 
+    raw = response.model_dump(mode="json")
+    raw.pop("output_parsed", None)
+    record.update(response=raw, request_id=getattr(response, "_request_id", None),
+                  usage=raw.get("usage"), output_text=response.output_text)
+
     move = response.output_parsed
     if move is None:
         raise ProviderError("OpenAI returned no move.")
@@ -271,6 +282,7 @@ def _openai_move(player: dict, prompt: str) -> Decision:
     for item in response.output:
         if getattr(item, "type", None) == "reasoning":
             summaries += [part.text for part in (item.summary or []) if getattr(part, "text", None)]
+    record["api_reasoning"] = "\n\n".join(summaries) or None
     return _to_decision(move, "\n\n".join(summaries))
 
 
@@ -282,7 +294,7 @@ def _anthropic_client():
     return anthropic.Anthropic()
 
 
-def _anthropic_move(player: dict, prompt: str) -> Decision:
+def _anthropic_move(player: dict, prompt: str, record: dict) -> Decision:
     import anthropic
 
     request = {
@@ -290,16 +302,19 @@ def _anthropic_move(player: dict, prompt: str) -> Decision:
         "max_tokens": 16000,
         "system": SYSTEM_PROMPT,
         "messages": [{"role": "user", "content": prompt}],
-        # "summarized" returns a readable summary of the thinking for the feed.
+        # "summarized" returns a readable summary of the thinking, when the model thinks.
         "thinking": {"type": "adaptive", "display": "summarized"},
         "output_config": {"effort": player["effort"],
                           "format": {"type": "json_schema", "schema": MOVE_SCHEMA}},
     }
+    record["request"] = request
     client = _anthropic_client()
     try:
         if player.get("fallbacks"):
             # If a safety classifier declines the request, the API re-runs it on
             # a fallback model inside the same call instead of failing the turn.
+            record["request"] = {**request, "betas": ["server-side-fallback-2026-07-01"],
+                                 "fallbacks": "default"}
             response = client.beta.messages.create(
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default", **request)
         else:
@@ -319,14 +334,18 @@ def _anthropic_move(player: dict, prompt: str) -> Decision:
         raise ProviderError("No Anthropic credentials found. Add ANTHROPIC_API_KEY to your "
                             ".env file and restart.") from None
 
+    raw = response.model_dump(mode="json")
+    text = "".join(block.text for block in response.content if block.type == "text")
+    thinking = "\n\n".join(block.thinking for block in response.content
+                           if block.type == "thinking" and block.thinking)
+    record.update(response=raw, request_id=getattr(response, "_request_id", None),
+                  usage=raw.get("usage"), output_text=text, stop_reason=response.stop_reason,
+                  served_by=response.model, api_reasoning=thinking or None)
+
     if response.stop_reason == "refusal":
         raise ProviderError("Claude declined to answer this turn.")
     if response.stop_reason == "max_tokens":
         raise ProviderError("Claude ran out of output tokens before choosing a move.")
-
-    text = "".join(block.text for block in response.content if block.type == "text")
-    thinking = "\n\n".join(block.thinking for block in response.content
-                           if block.type == "thinking" and block.thinking)
     try:
         move = Move.model_validate_json(text)
     except ValidationError:
@@ -336,13 +355,34 @@ def _anthropic_move(player: dict, prompt: str) -> Decision:
 
 # ---- entry point ---------------------------------------------------------
 
-def choose_move(game: Game, seat: int, feedback: str | None = None) -> Decision:
-    """Ask the player in this seat for a decision. feedback explains why their last answer was illegal."""
+def choose_move(game: Game, seat: int, feedback: str | None = None, log=None) -> Decision:
+    """Ask the player in this seat for a decision.
+
+    feedback explains why their last answer was illegal. log, if given, receives
+    one record per model call with the full request, the response and timing.
+    """
     player = game.players[seat]["meta"]
     if player["provider"] == "bot":
         time.sleep(random.uniform(0.35, 0.8))  # a beat so the table is watchable
         return game.auto_decision(seat)
+
     prompt = build_prompt(game.view(seat), feedback)
-    if player["provider"] == "openai":
-        return _openai_move(player, prompt)
-    return _anthropic_move(player, prompt)
+    record = {"seat": seat, "turn": game.turn, "provider": player["provider"],
+              "model": player["model_id"], "effort": player["effort"], "retry_feedback": feedback,
+              "system_prompt_ref": "game_start.system_prompt", "user_prompt": prompt}
+    started = time.perf_counter()
+    try:
+        call = _openai_move if player["provider"] == "openai" else _anthropic_move
+        decision = call(player, prompt, record)
+        record["parsed_move"] = decision.__dict__ | {"thinking": None}
+        return decision
+    except ProviderError as error:
+        record["error"] = str(error)
+        raise
+    except Exception as error:  # anything unexpected still reaches the log and the table
+        record["error"] = f"{type(error).__name__}: {error}"
+        raise ProviderError(f"Unexpected error from {player['provider']}: {error}") from error
+    finally:
+        record["latency_s"] = round(time.perf_counter() - started, 3)
+        if log:
+            log(record)

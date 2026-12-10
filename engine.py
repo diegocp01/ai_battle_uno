@@ -82,7 +82,8 @@ class Decision:
     wild_color: str | None = None
     say_uno: bool = False
     comment: str = ""
-    thinking: str = ""
+    thinking: str = ""  # reasoning summary returned by the API, if any
+    reasoning: str = ""  # reasoning the model wrote in its answer
 
 
 class Game:
@@ -282,6 +283,7 @@ class Game:
             "correction": note, "attempted": None, "retry": None,
             "comment": (decision.comment or "").strip()[:400],
             "thinking": (decision.thinking or "").strip()[:6000],
+            "reasoning": (decision.reasoning or "").strip()[:4000],
             "elapsed": round(elapsed, 2), "at": time.strftime("%H:%M:%S"),
         }
 

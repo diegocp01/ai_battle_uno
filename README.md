@@ -75,6 +75,30 @@ On every turn a model receives:
 
 If a model gives an illegal answer, it is told what was wrong and asked once more, as a human player would be. If the second answer is also illegal, the table plays a legal move for it and marks the move as corrected.
 
+## Game logs
+
+Every game writes one file to `logs/`, named after the time and the players, for example `logs/20261210-152807_GPT6Luna-vs-ClaudeHaiku5.5_814881526d68.jsonl`. The end-of-game screen shows the path. The folder is ignored by git, and API keys are never written to it.
+
+Each line of the file is one JSON record:
+
+| Record | What it holds |
+| --- | --- |
+| `game_start` | Players, model IDs and effort, both dealt hands, the opening card, the shuffled draw pile, the system prompt and the answer schema |
+| `model_call` | One request to a model: the exact prompt, the request settings, the full raw API response, the parsed move, the model's written reasoning, the reasoning summary the API returned (if any), token usage, request ID and time taken, or the error |
+| `illegal_answer` | An answer that broke the rules and what the model was told |
+| `move` | What the engine did, and the whole table afterwards, both hands included |
+| `error`, `autoplay` | A failed call and how the turn was resolved |
+| `game_end` | The winner and each player's statistics |
+
+To read a log as a timeline:
+
+```bash
+python scripts/read_log.py                # the newest game
+python scripts/read_log.py --prompts      # also print every prompt sent
+```
+
+About reasoning: neither provider returns a model's raw chain of thought. OpenAI returns a reasoning summary (`reasoning.summary: "auto"`), and only when the model reasoned long enough to summarize. Claude returns summarized thinking (`thinking.display: "summarized"`), but with adaptive thinking it skips thinking on moves it finds easy, which on UNO is most of them. So every model also writes a short `reasoning` field before its move, and both are logged.
+
 ## Project layout
 
 | File | What it does |
@@ -83,6 +107,8 @@ If a model gives an illegal answer, it is told what was wrong and asked once mor
 | `providers.py` | The model list, the prompt, and the OpenAI and Anthropic calls |
 | `app.py` | The Flask server and JSON API |
 | `templates/`, `static/` | The interface |
-| `tests/` | Rule tests: `python -m unittest discover -s tests -t .` |
+| `gamelog.py` | Writes the per-game log |
+| `scripts/read_log.py` | Prints a log as a readable timeline |
+| `tests/` | Rule, prompt and logging tests: `python -m unittest discover -s tests -t .` |
 
 To offer another model in the setup screen, add a line to `MODELS` in `providers.py`.
