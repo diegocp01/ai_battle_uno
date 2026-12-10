@@ -16,10 +16,10 @@ DEFAULT_EFFORT = "low"
 
 # key -> what the setup screen offers. Add a line here to offer another model.
 MODELS: dict[str, dict] = {
-    "gpt-6-sol": {"provider": "openai", "label": "GPT-6 Sol", "model_id": "gpt-6-sol"},
+    "gpt-6.2-astra": {"provider": "openai", "label": "GPT-6.2 Astra", "model_id": "gpt-6.2-astra"},
+    "gpt-6.2-sol": {"provider": "openai", "label": "GPT-6.2 Sol", "model_id": "gpt-6.2-sol"},
+    "gpt-6.1-terra": {"provider": "openai", "label": "GPT-6.1 Terra", "model_id": "gpt-6.1-terra"},
     "gpt-6-luna": {"provider": "openai", "label": "GPT-6 Luna", "model_id": "gpt-6-luna"},
-    "gpt-5.6-luna": {"provider": "openai", "label": "GPT-5.6 Luna", "model_id": "gpt-5.6-luna"},
-    "gpt-5.2": {"provider": "openai", "label": "GPT-5.2", "model_id": "gpt-5.2"},
     "claude-fable-5-2": {"provider": "anthropic", "label": "Claude Fable 5.2",
                          "model_id": "claude-fable-5-2", "fallbacks": True},
     "claude-opus-5-5": {"provider": "anthropic", "label": "Claude Opus 5.5",
