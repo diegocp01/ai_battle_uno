@@ -112,6 +112,8 @@ class Game:
         self.history: list[dict] = []
         self.pending: dict | None = None  # a card just drawn that may still be played
         self._passes = 0
+        self.script: list[Decision] | None = None  # recorded moves, when replaying a log
+        self.script_elapsed: list[float] = []
 
         # Turn over the opening card. Wild cards go back into the deck.
         first = self.deck.pop()
@@ -133,6 +135,48 @@ class Game:
             self.players[starter]["stats"]["drawn"] += 2
             self.opening.update(effect="draw", drawn=drawn)
             self.current = 1 - starter
+
+    @classmethod
+    def from_log(cls, start: dict, events: list[dict]) -> "Game":
+        """Rebuild a logged game at its deal, ready to replay its recorded moves.
+
+        start is the log's game_start record; events are its move events in order.
+        The replay is exact until the discard pile is reshuffled, because the
+        shuffle order of a reshuffle is not recorded.
+        """
+        game = cls.__new__(cls)
+        game.id = f"replay-{start['game_id']}"
+        game.rng = random.Random(0)
+        game.deck = list(start["draw_pile_top_last"])
+        game.players = [
+            {"seat": seat, "meta": {**meta, "replay": True}, "hand": list(start["hands"][seat]),
+             "stats": {"moves": 0, "plays": 0, "drawn": 0, "corrections": 0, "retries": 0,
+                       "uno_calls": 0, "uno_penalties": 0, "time_total": 0.0, "time_last": 0.0}}
+            for seat, meta in enumerate(start["players"])
+        ]
+        game.starter = start["starter"]
+        game.current = start["first_to_move"]
+        game.turn = 1
+        game.over = False
+        game.winner = None
+        game.end_reason = None
+        game.history = []
+        game.pending = None
+        game._passes = 0
+        game.opening = start["opening"]
+        game.discard = [start["opening"]["card"]]
+        game.active_color = start["opening"]["card"]["color"]
+        if start["opening"]["effect"] == "draw":
+            game.players[game.starter]["stats"]["drawn"] += 2
+        game.script = [Decision(
+            action={"pass": "draw"}.get(e["action"], e["action"]),
+            color=e["card"]["color"] if e["action"] == "play" else None,
+            value=e["card"]["value"] if e["action"] == "play" else None,
+            wild_color=e["chosen_color"], say_uno=e["uno"], comment=e["comment"],
+            thinking=e.get("thinking") or "", reasoning=e.get("reasoning") or "",
+        ) for e in events]
+        game.script_elapsed = [e["elapsed"] for e in events]
+        return game
 
     # ---- queries ---------------------------------------------------------
 

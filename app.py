@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -11,6 +12,7 @@ from flask import Flask, jsonify, render_template, request
 load_dotenv()
 
 from engine import Game  # noqa: E402
+import gamelog  # noqa: E402
 from gamelog import GameLog, start_log, table_snapshot  # noqa: E402
 from providers import (DEFAULT_EFFORT, DEFAULTS, EFFORTS, MODELS, MOVE_SCHEMA,  # noqa: E402
                        PROVIDER_NAMES, SYSTEM_PROMPT, ProviderError, choose_move,
@@ -67,14 +69,7 @@ def create_game():
 
     game = Game(players, starter=1 if data.get("starter") == 1 else 0)
     log = start_log(game, SYSTEM_PROMPT, MOVE_SCHEMA)
-    with REGISTRY_LOCK:
-        GAMES[game.id] = game
-        LOCKS[game.id] = threading.Lock()
-        LOGS[game.id] = log
-        while len(GAMES) > MAX_GAMES:
-            old_id, _ = GAMES.popitem(last=False)
-            LOCKS.pop(old_id, None)
-            LOGS.pop(old_id, None)
+    _register(game, log)
     return jsonify({"game": _state(game)})
 
 
@@ -82,7 +77,47 @@ def _state(game: Game, with_history: bool = True) -> dict:
     state = game.public_state(with_history)
     log = LOGS.get(game.id)
     state["log_file"] = log.relative_path if log else None
+    state["replay_of"] = getattr(game, "replay_of", None)
     return state
+
+
+def _register(game: Game, log: GameLog | None) -> None:
+    with REGISTRY_LOCK:
+        GAMES[game.id] = game
+        LOCKS[game.id] = threading.Lock()
+        if log:
+            LOGS[game.id] = log
+        while len(GAMES) > MAX_GAMES:
+            old_id, _ = GAMES.popitem(last=False)
+            LOCKS.pop(old_id, None)
+            LOGS.pop(old_id, None)
+
+
+def _log_files() -> list:
+    return sorted(gamelog.LOG_DIR.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+@app.get("/api/logs")
+def list_logs():
+    return jsonify({"logs": [p.name for p in _log_files()]})
+
+
+@app.post("/api/replays")
+def create_replay():
+    """Play back a logged game move by move, without calling any model."""
+    data = request.get_json(silent=True) or {}
+    files = {p.name: p for p in _log_files()}
+    name = data.get("log") or next(iter(files), None)
+    if name not in files:  # only files listed in logs/, never an arbitrary path
+        return jsonify({"error": "That log file was not found in logs/."}), 404
+    records = [json.loads(line) for line in files[name].read_text().splitlines() if line.strip()]
+    start = next((r for r in records if r["type"] == "game_start"), None)
+    if start is None:
+        return jsonify({"error": "That log has no game_start record."}), 400
+    game = Game.from_log(start, [r["event"] for r in records if r["type"] == "move"])
+    game.replay_of = name
+    _register(game, None)
+    return jsonify({"game": _state(game)})
 
 
 @app.get("/api/games/<game_id>")
@@ -118,6 +153,14 @@ def move(game_id: str):
 
         started = time.perf_counter()
         note = problem = None
+        if game.script is not None:
+            # Replaying a log: apply the next recorded move, at roughly its recorded pace.
+            if not game.script:
+                return jsonify({"error": "The recorded game has no more moves."}), 409
+            decision, elapsed = game.script.pop(0), game.script_elapsed.pop(0)
+            time.sleep(min(elapsed, 1.2))
+            event = game.apply(decision, elapsed)
+            return jsonify({"event": event, "game": _state(game, with_history=False)})
         if data.get("autoplay"):
             # The person watching chose to skip a failing model call for this turn.
             decision, note = game.auto_decision(seat), "autoplay"

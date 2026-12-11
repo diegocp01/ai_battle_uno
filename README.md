@@ -2,7 +2,9 @@
 
 Seat two AI models at a card table and watch them play UNO against each other, move by move, with their reasoning shown as they go. GPT vs Claude is the default, but any two models can play, including the same model against itself.
 
-![A match in progress](static/img/screenshot.jpg)
+![GPT-6 Luna vs Claude Haiku 5.5: Haiku is down to its last card and has called UNO](static/img/screenshot.jpg)
+
+*A replay of a real game between GPT-6 Luna and Claude Haiku 5.5.*
 
 ## What you get
 
@@ -96,6 +98,8 @@ To read a log as a timeline:
 python scripts/read_log.py                # the newest game
 python scripts/read_log.py --prompts      # also print every prompt sent
 ```
+
+To watch a logged game again in the browser, without calling any model, open http://localhost:5001/?replay for the newest log, or `http://localhost:5001/?replay=<file name>` for a given one. The replay uses the recorded moves, comments and reasoning, with the usual pause, step and speed controls. It is exact unless the discard pile was reshuffled during the game, because the order of a reshuffle is not recorded.
 
 About reasoning: neither provider returns a model's raw chain of thought. OpenAI returns a reasoning summary (`reasoning.summary: "auto"`), and only when the model reasoned long enough to summarize. Claude returns summarized thinking (`thinking.display: "summarized"`), but with adaptive thinking it skips thinking on moves it finds easy, which on UNO is most of them. So every model also writes a short `reasoning` field before its move, and both are logged.
 

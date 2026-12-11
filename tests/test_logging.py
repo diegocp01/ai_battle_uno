@@ -87,3 +87,53 @@ class LoggingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplayTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.patches = [mock.patch.object(gamelog, "LOG_DIR", Path(self.tmp.name)),
+                        mock.patch.object(providers.time, "sleep", lambda _s: None),
+                        mock.patch.object(server.time, "sleep", lambda _s: None)]
+        for p in self.patches:
+            p.start()
+        self.client = server.app.test_client()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def play_to_end(self, game_id):
+        events = []
+        for _ in range(1000):
+            data = self.client.post(f"/api/games/{game_id}/move", json={}).get_json()
+            events.append(data["event"])
+            if data["game"]["over"]:
+                return events, data["game"]
+        self.fail("game did not finish")
+
+    def test_replay_reproduces_a_logged_game_without_calling_models(self):
+        for _ in range(5):
+            game = self.client.post("/api/games", json={"players": [{"model": "house-bot"}] * 2}).get_json()["game"]
+            original, final = self.play_to_end(game["id"])
+            if not any(e["reshuffled"] for e in original):
+                break
+        name = Path(game["log_file"]).name
+        self.assertIn(name, self.client.get("/api/logs").get_json()["logs"])
+
+        with mock.patch.object(providers, "choose_move", side_effect=AssertionError("no model calls in a replay")):
+            replay = self.client.post("/api/replays", json={"log": name}).get_json()["game"]
+            self.assertEqual(replay["replay_of"], name)
+            self.assertEqual([p["hand"] for p in replay["players"]], [p["hand"] for p in game["players"]])
+            replayed, replay_final = self.play_to_end(replay["id"])
+
+        keys = ("turn", "seat", "action", "card", "chosen_color", "drawn_card", "uno", "uno_penalty",
+                "victim_cards", "comment", "hand_sizes")
+        self.assertEqual([{k: e[k] for k in keys} for e in replayed], [{k: e[k] for k in keys} for e in original])
+        self.assertEqual((replay_final["winner"], replay_final["turn"]), (final["winner"], final["turn"]))
+        self.assertEqual(len(list(Path(self.tmp.name).glob("*.jsonl"))), 1)  # a replay writes no new log
+
+    def test_replay_only_opens_files_in_the_log_folder(self):
+        for name in ("../app.py", "/etc/passwd", "missing.jsonl"):
+            self.assertEqual(self.client.post("/api/replays", json={"log": name}).status_code, 404)
