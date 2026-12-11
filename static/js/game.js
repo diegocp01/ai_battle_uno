@@ -157,6 +157,67 @@
     let logFile = null;
     let replayLog = null; // a log file name ('' = newest) when replaying a recorded game
 
+    // ---------- card sounds ----------
+    const btnSound = $('#btn-sound');
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    const SOUND_VOLUME = 0.45;
+    let soundEnabled = store.get('uno.sound', true);
+    let audioContext;
+    let soundVolume;
+    let cardSounds;
+
+    async function loadCardSound(name) {
+        const response = await fetch(`/static/audio/card-${name}.wav`);
+        if (!response.ok) return null;
+        return audioContext.decodeAudioData(await response.arrayBuffer());
+    }
+
+    function unlockCardSounds() {
+        if (!soundEnabled || !AudioContext) return;
+        if (!audioContext) {
+            audioContext = new AudioContext();
+            soundVolume = audioContext.createGain();
+            soundVolume.gain.value = SOUND_VOLUME;
+            soundVolume.connect(audioContext.destination);
+            cardSounds = {
+                draw: loadCardSound('draw').catch(() => null),
+                play: loadCardSound('play').catch(() => null),
+            };
+        }
+        if (audioContext.state !== 'running') audioContext.resume().catch(() => {});
+    }
+
+    async function playCardSound(name) {
+        if (!soundEnabled || !cardSounds) return;
+        const match = loopToken;
+        const requested = performance.now();
+        const buffer = await cardSounds[name];
+        // Skip late cues if a sound is still loading or the player has left the match.
+        if (!buffer || !soundEnabled || match !== loopToken || performance.now() - requested > 250) return;
+        if (audioContext.state !== 'running') return;
+        const source = audioContext.createBufferSource();
+        source.buffer = buffer;
+        source.connect(soundVolume);
+        source.start();
+    }
+
+    function updateSoundControl() {
+        btnSound.setAttribute('aria-pressed', String(soundEnabled));
+        btnSound.title = soundEnabled ? 'Mute sound effects' : 'Unmute sound effects';
+        if (soundVolume) soundVolume.gain.value = soundEnabled ? SOUND_VOLUME : 0;
+    }
+
+    btnSound.hidden = !AudioContext;
+    updateSoundControl();
+    btnSound.addEventListener('click', () => {
+        soundEnabled = !soundEnabled;
+        store.set('uno.sound', soundEnabled);
+        updateSoundControl();
+    });
+    // Auto-started demos and replays can play audio once their viewer interacts.
+    document.addEventListener('click', unlockCardSounds);
+    document.addEventListener('keydown', unlockCardSounds);
+
     // ---------- setup screen ----------
     const corners = $$('.corner').map((root) => ({
         root,
@@ -327,6 +388,7 @@
         setDrawer(store.get('uno.details', false) && innerWidth >= 1100);
 
         const token = ++loopToken;
+        playCardSound('draw');
         runLoop(token);
     }
 
@@ -647,7 +709,12 @@
             stopTimer();
 
             const { event } = data;
-            if (event.action === 'play') await flyToDiscard(event.seat, event.card);
+            if (event.action === 'play') {
+                await flyToDiscard(event.seat, event.card);
+                if (token !== loopToken) return;
+                playCardSound('play');
+            }
+            if (event.drew || event.victim_drew || event.uno_penalty?.length) playCardSound('draw');
             state = { ...data.game, log_file: logFile };
             render();
             const text = describe(event, players);

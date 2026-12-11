@@ -1379,6 +1379,16 @@ select:active {
     padding: 6px 12px;
 }
 
+#btn-sound {
+    width: 40px;
+    padding: 0;
+}
+
+#btn-sound[aria-pressed="true"] .sound-off,
+#btn-sound[aria-pressed="false"] .sound-on {
+    display: none;
+}
+
 /* ---------- Details drawer ---------- */
 .drawer {
     position: fixed;
