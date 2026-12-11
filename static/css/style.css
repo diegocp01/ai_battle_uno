@@ -1723,3 +1723,22 @@ select:active {
     color: var(--muted);
     overflow-wrap: anywhere;
 }
+
+.score {
+    position: relative;
+}
+
+.replay-badge {
+    position: absolute;
+    left: 50%;
+    top: 100%;
+    translate: -50% 2px;
+    padding: 1px 8px;
+    border-radius: 980px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    color: var(--muted);
+    background: var(--fill);
+    white-space: nowrap;
+}

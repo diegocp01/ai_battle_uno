@@ -155,6 +155,7 @@
     let timerHandle = null;
     let alertResolve = null;
     let logFile = null;
+    let replayLog = null; // a log file name ('' = newest) when replaying a recorded game
 
     // ---------- setup screen ----------
     const corners = $$('.corner').map((root) => ({
@@ -258,7 +259,9 @@
         errorEl.hidden = true;
         startButton.disabled = true;
         try {
-            const data = await api('/api/games', { players: matchup, starter: gamesPlayed % 2 });
+            const data = replayLog !== null
+                ? await api('/api/replays', { log: replayLog })
+                : await api('/api/games', { players: matchup, starter: gamesPlayed % 2 });
             beginMatch(data.game);
         } catch (error) {
             showSetup();
@@ -270,6 +273,7 @@
     }
 
     function showSetup() {
+        replayLog = null;
         loopToken++;
         stopTimer();
         $('#result').hidden = true;
@@ -282,6 +286,8 @@
     function beginMatch(game) {
         state = game;
         logFile = game.log_file;
+        $('#replay-badge').hidden = !game.replay_of;
+        $('#replay-badge').title = game.replay_of ? `Replay of logs/${game.replay_of}` : '';
         paused = false;
         stepOnce = false;
         setupEl.hidden = true;
@@ -784,8 +790,15 @@
         }
         if (!SPEEDS[speed]) speed = 'normal';
         buildSetup();
+        const params = new URLSearchParams(location.search);
+        // /?replay plays back the newest game log; /?replay=<file> a given one.
+        if (params.has('replay')) {
+            replayLog = params.get('replay') || '';
+            startGame();
+            return;
+        }
         // /?demo starts a House Bot match straight away.
-        if (new URLSearchParams(location.search).has('demo')) {
+        if (params.has('demo')) {
             matchup = [{ model: 'house-bot' }, { model: 'house-bot' }];
             startGame();
         }
