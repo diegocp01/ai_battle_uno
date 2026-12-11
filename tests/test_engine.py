@@ -242,3 +242,22 @@ class PromptTests(unittest.TestCase):
         self.assertIn("You drew Green 7", _history_line(event, 0))
         self.assertNotIn("Green 7", _history_line(event, 1))
         self.assertIn("Opponent drew a card", _history_line(event, 1))
+
+
+class TurnCountTests(unittest.TestCase):
+    def test_turn_count_includes_the_winning_move(self):
+        game = new_game()
+        setup(game, [card("red", "5", 1), card("red", "6", 2)], [card("blue", "9", 3), card("blue", "8", 4)], card("red", "2"))
+        game.apply(Decision("play", "red", "5", say_uno=True))   # turn 1
+        game.apply(Decision("draw"))                              # turn 2
+        event = game.apply(Decision("play", "red", "6"))          # turn 3, wins
+        self.assertTrue(game.over)
+        self.assertEqual(event["turn"], 3)
+        self.assertEqual(game.turn - 1, 3)
+
+    def test_prompt_explains_why_wild_draw4_is_legal(self):
+        from providers import build_prompt
+        game = new_game()
+        setup(game, [card("wild", "wild_draw4", 1), card("blue", "1", 2)], [card("green", "9", 3)], card("red", "2"))
+        self.assertIn("Wild +4", build_prompt(game.view(0)).split("Cards you may play:")[1])
+        self.assertIn("(allowed: you hold no red card)", build_prompt(game.view(0)))
