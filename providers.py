@@ -163,7 +163,14 @@ def build_prompt(view: dict, feedback: str | None = None) -> str:
                    f"{_card_line(view['pending'])}\n"
                    f'Play it now (action "play"), or keep it and end your turn (action "keep").')
     elif view["playable"]:
-        options = ("Cards you may play:\n" + "\n".join(_card_line(c) for c in view["playable"])
+        lines = []
+        for c in view["playable"]:
+            line = _card_line(c)
+            if c["value"] == "wild_draw4":
+                # Spell out why it is legal: models otherwise second-guess the rule.
+                line += f"  (allowed: you hold no {view['active_color']} card)"
+            lines.append(line)
+        options = ("Cards you may play:\n" + "\n".join(lines)
                    + '\nOr draw a card instead (action "draw").')
     else:
         options = 'None of your cards can be played, so you must draw (action "draw").'

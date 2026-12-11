@@ -346,7 +346,9 @@ class Game:
                 self._end_on_count("turn_limit")
 
         if self.over:
+            # The final move still completes a turn, so turn counts stay consistent.
             self.pending = None
+            self.turn += 1
         elif turn_over:
             if event["effect"] is None:
                 self.current = 1 - seat
