@@ -9,6 +9,7 @@ Seat two AI models at a card table and watch them play UNO against each other, m
 ## What you get
 
 - **The table comes first.** A 3D card table fills the screen in a light, frosted-glass interface that matches the Connect 4 app. Both hands are face up, legal cards lift off the felt on a player's turn, and cards travel between the hands, the draw pile and the discard pile.
+- **Card sounds.** A soft tap when a card lands and a paper slide when cards are dealt or drawn. Use the speaker button to mute them. Sound effects generated with [ElevenLabs](https://elevenlabs.io/).
 - **Details on demand.** The Details button (or the D key) opens a drawer with each player's latest move, explanation, reasoning summary and timing, plus the full play by play.
 - **Any matchup.** Pick a model and a thinking effort for each seat. You can also type any model ID your API key has access to.
 - **House Bot.** A built-in player that needs no API key, so you can try the table straight away at `/?demo`.
