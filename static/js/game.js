@@ -253,15 +253,6 @@
                 }
                 corner.select.append(group);
             }
-            for (const effort of config.efforts) {
-                const button = el('button', '', effort);
-                button.type = 'button';
-                button.setAttribute('role', 'radio');
-                button.dataset.value = effort;
-                button.addEventListener('click', () => setEffort(corner, effort));
-                corner.effort.append(button);
-            }
-
             const preferred = seat === 0 ? 'openai' : 'anthropic';
             const ready = config.providers.find((p) => p.key === preferred).ready;
             let choice = { model: ready ? config.defaults[preferred] : config.defaults.bot, effort: config.default_effort };
@@ -270,7 +261,8 @@
 
             corner.select.value = choice.model;
             corner.customInput.value = choice.custom_id || '';
-            setEffort(corner, config.efforts.includes(choice.effort) ? choice.effort : config.default_effort);
+            corner.effortValue = choice.effort;
+            corner.customInput.addEventListener('input', () => refreshCorner(corner));
             corner.select.addEventListener('change', () => refreshCorner(corner));
             refreshCorner(corner);
         });
@@ -290,7 +282,20 @@
         corner.root.dataset.provider = provider;
         makeAvatar(corner.avatar, provider);
         corner.customField.hidden = !key.startsWith('custom-');
-        corner.effortField.hidden = provider === 'bot';
+        const id = key.startsWith('custom-') ? corner.customInput.value.trim() : key;
+        const model = config.models.find((m) => m.key === id && m.provider === provider);
+        const efforts = model?.efforts || [];
+        corner.effortField.hidden = efforts.length === 0;
+        corner.effort.replaceChildren(...efforts.map((effort) => {
+            const button = el('button', '', effort === 'xhigh' ? 'XHigh' : effort);
+            button.type = 'button';
+            button.setAttribute('role', 'radio');
+            button.dataset.value = effort;
+            button.addEventListener('click', () => setEffort(corner, effort));
+            return button;
+        }));
+        const fallback = efforts.length ? config.default_effort : null;
+        setEffort(corner, efforts.includes(corner.effortValue) ? corner.effortValue : fallback);
         corner.hint.classList.toggle('warn', !info.ready);
         if (provider === 'bot') corner.hint.textContent = 'Plays a simple built-in strategy. No API key needed.';
         else if (!info.ready) corner.hint.textContent = `No ${info.name} API key found in .env, so this player's moves will fail.`;

@@ -42,7 +42,7 @@ def index():
 def config():
     ready = provider_ready()
     return jsonify({
-        "models": [{"key": key, "label": m["label"], "provider": m["provider"]}
+        "models": [{"key": key, "label": m["label"], "provider": m["provider"], "efforts": m["efforts"]}
                    for key, m in MODELS.items()],
         "providers": [{"key": key, "name": name, "ready": ready[key]}
                       for key, name in PROVIDER_NAMES.items()],

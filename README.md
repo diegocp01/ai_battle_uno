@@ -54,7 +54,7 @@ The setup screen offers these, and any other model ID can be typed in with "Othe
 | OpenAI | GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, **GPT-6 Luna** (default) |
 | Anthropic | Claude Fable 5.2, Claude Opus 5.5, Claude Sonnet 5.5, **Claude Haiku 5.5** (default) |
 
-The small models are the defaults because a full game takes dozens of calls per player. Each player also has a thinking-effort setting (low, medium or high); low is the default.
+The small models are the defaults because a full game takes dozens of calls per player. Each listed API model offers Low (the game default), Medium, High, XHigh, and Max. GPT-6.1 Terra and GPT-6 Luna also offer None. For an unlisted custom model ID, the game leaves the effort setting to the provider.
 
 ## Rules
 
