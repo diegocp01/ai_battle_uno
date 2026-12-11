@@ -11,24 +11,29 @@ from pydantic import BaseModel, ValidationError
 
 from engine import COLORS, VALUE_LABELS, Decision, Game, card_label
 
-EFFORTS = ("low", "medium", "high")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+EFFORTS_WITH_NONE = ("none", *EFFORTS)
 DEFAULT_EFFORT = "low"
 
 # key -> what the setup screen offers. Add a line here to offer another model.
 MODELS: dict[str, dict] = {
-    "gpt-6.2-astra": {"provider": "openai", "label": "GPT-6.2 Astra", "model_id": "gpt-6.2-astra"},
-    "gpt-6.2-sol": {"provider": "openai", "label": "GPT-6.2 Sol", "model_id": "gpt-6.2-sol"},
-    "gpt-6.1-terra": {"provider": "openai", "label": "GPT-6.1 Terra", "model_id": "gpt-6.1-terra"},
-    "gpt-6-luna": {"provider": "openai", "label": "GPT-6 Luna", "model_id": "gpt-6-luna"},
+    "gpt-6.2-astra": {"provider": "openai", "label": "GPT-6.2 Astra", "model_id": "gpt-6.2-astra",
+                      "efforts": EFFORTS},
+    "gpt-6.2-sol": {"provider": "openai", "label": "GPT-6.2 Sol", "model_id": "gpt-6.2-sol",
+                      "efforts": EFFORTS},
+    "gpt-6.1-terra": {"provider": "openai", "label": "GPT-6.1 Terra", "model_id": "gpt-6.1-terra",
+                      "efforts": EFFORTS_WITH_NONE},
+    "gpt-6-luna": {"provider": "openai", "label": "GPT-6 Luna", "model_id": "gpt-6-luna",
+                      "efforts": EFFORTS_WITH_NONE},
     "claude-fable-5-2": {"provider": "anthropic", "label": "Claude Fable 5.2",
-                         "model_id": "claude-fable-5-2", "fallbacks": True},
+                         "model_id": "claude-fable-5-2", "fallbacks": True, "efforts": EFFORTS},
     "claude-opus-5-5": {"provider": "anthropic", "label": "Claude Opus 5.5",
-                        "model_id": "claude-opus-5-5", "fallbacks": True},
+                        "model_id": "claude-opus-5-5", "fallbacks": True, "efforts": EFFORTS},
     "claude-sonnet-5-5": {"provider": "anthropic", "label": "Claude Sonnet 5.5",
-                          "model_id": "claude-sonnet-5-5", "fallbacks": True},
+                          "model_id": "claude-sonnet-5-5", "fallbacks": True, "efforts": EFFORTS},
     "claude-haiku-5-5": {"provider": "anthropic", "label": "Claude Haiku 5.5",
-                         "model_id": "claude-haiku-5-5"},
-    "house-bot": {"provider": "bot", "label": "House Bot", "model_id": None},
+                         "model_id": "claude-haiku-5-5", "efforts": EFFORTS},
+    "house-bot": {"provider": "bot", "label": "House Bot", "model_id": None, "efforts": ()},
 }
 # The small, fast models are the defaults: a full game takes dozens of calls per player.
 DEFAULTS = {"openai": "gpt-6-luna", "anthropic": "claude-haiku-5-5", "bot": "house-bot"}
@@ -50,17 +55,28 @@ def provider_ready() -> dict[str, bool]:
 def resolve_player(choice: dict) -> dict:
     """Turn a setup-screen choice into the player record the game keeps."""
     key = choice.get("model")
-    effort = choice.get("effort") if choice.get("effort") in EFFORTS else DEFAULT_EFFORT
     if key in ("custom-openai", "custom-anthropic"):
         model_id = (choice.get("custom_id") or "").strip()
         if not model_id or len(model_id) > 100:
             raise ValueError("Enter a model ID for the custom model.")
-        return {"provider": key.split("-", 1)[1], "label": model_id, "model_id": model_id,
-                "effort": effort}
-    if key not in MODELS:
-        raise ValueError(f"Unknown model: {key!r}")
-    entry = dict(MODELS[key])
-    entry["effort"] = None if entry["provider"] == "bot" else effort
+        provider = key.split("-", 1)[1]
+        entry = {"provider": provider, "label": model_id, "model_id": model_id}
+        known = MODELS.get(model_id, {})
+        efforts = known.get("efforts", ()) if known.get("provider") == provider else ()
+    else:
+        if key not in MODELS:
+            raise ValueError(f"Unknown model: {key!r}")
+        entry = dict(MODELS[key])
+        efforts = entry.pop("efforts")
+
+    effort = choice.get("effort")
+    if effort is None and efforts:
+        effort = DEFAULT_EFFORT
+    if entry["provider"] == "bot":
+        effort = None
+    elif effort is not None and effort not in efforts:
+        raise ValueError(f"Unsupported thinking effort {effort!r} for {entry['model_id']}.")
+    entry["effort"] = effort
     return entry
 
 
@@ -251,15 +267,18 @@ def _openai_move(player: dict, prompt: str, record: dict) -> Decision:
         "input": [{"role": "system", "content": SYSTEM_PROMPT},
                   {"role": "user", "content": prompt}],
         "text_format": Move,
-        "reasoning": {"effort": player["effort"], "summary": "auto"},
     }
+    if player["effort"] is not None:
+        request["reasoning"] = {"effort": player["effort"]}
+        if player["effort"] != "none":
+            request["reasoning"]["summary"] = "auto"
     record["request"] = {**request, "text_format": "Move (the schema in game_start.move_schema)"}
     try:
         try:
             response = _openai_client().responses.parse(**request)
         except openai.BadRequestError as error:
             # Reasoning summaries are not enabled for every account or model.
-            if "summary" not in str(error).lower():
+            if "summary" not in request.get("reasoning", {}) or "summary" not in str(error).lower():
                 raise
             record["note"] = f"Retried without reasoning summaries: {error}"
             request["reasoning"] = {"effort": player["effort"]}
@@ -311,9 +330,10 @@ def _anthropic_move(player: dict, prompt: str, record: dict) -> Decision:
         "messages": [{"role": "user", "content": prompt}],
         # "summarized" returns a readable summary of the thinking, when the model thinks.
         "thinking": {"type": "adaptive", "display": "summarized"},
-        "output_config": {"effort": player["effort"],
-                          "format": {"type": "json_schema", "schema": MOVE_SCHEMA}},
+        "output_config": {"format": {"type": "json_schema", "schema": MOVE_SCHEMA}},
     }
+    if player["effort"] is not None:
+        request["output_config"]["effort"] = player["effort"]
     record["request"] = request
     client = _anthropic_client()
     try:

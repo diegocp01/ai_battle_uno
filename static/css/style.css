@@ -231,6 +231,14 @@ select:active {
     transition: color .2s, transform .45s var(--spring);
 }
 
+[data-effort] {
+    flex-wrap: wrap;
+}
+
+[data-effort] button {
+    padding-inline: 6px;
+}
+
 .segmented button:hover {
     color: var(--ink);
 }
